@@ -18,7 +18,11 @@ The improved calorie model and GPS without Google Play Services (e.g. GrapheneOS
 
 This fork **isn't on Google Play**. Download the latest APK from **[Releases](https://github.com/tuxfoo/Iron-for-Android/releases)** and install it.
 
-It's signed with a different key from the Google Play version, so it can't be installed as an update over it. To switch, use **Settings → Phone → Backup & Restore → Export** in the Google Play version, uninstall it, install this fork, then **Import** your backup.
+It's signed with a different key from the Google Play version, so it can't be installed as an update over it. To switch without losing your workouts:
+
+1. In the Google Play version of Iron, open Iron's **Settings** tab → **Phone** → **Backup & Restore** → **Export**. This saves Iron's workout history and settings to a single file. It doesn't back up anything else on your phone.
+2. Uninstall the Google Play version and install this fork.
+3. In this fork, open the same **Backup & Restore** section and **Import** the file.
 
 ---
 
@@ -83,7 +87,7 @@ Kotlin Multiplatform (KMP) を採用し、広告なし、プライバシー重�
 
 読み取ったデータはスマホ内でのカロリー計算にのみ使用され、外部には送信されません。
 
-このフォークは **Google Play では配布していません**。最新の APK は **[Releases](https://github.com/tuxfoo/Iron-for-Android/releases)** からダウンロードできます。Google Play 版とは署名鍵が異なるため、上書きアップデートはできません。Google Play 版の「設定 → Phone → バックアップと復元 → エクスポート」でデータを書き出し、アンインストール後にこのフォークをインストールしてインポートしてください。
+このフォークは **Google Play では配布していません**。最新の APK は **[Releases](https://github.com/tuxfoo/Iron-for-Android/releases)** からダウンロードできます。Google Play 版とは署名鍵が異なるため、上書きアップデートはできません。Google Play 版 Iron アプリ内の「設定」タブ →「Phone」→「バックアップと復元」→「エクスポート」で、Iron のワークアウト履歴と設定をファイルに書き出してください（スマホ全体のバックアップではありません）。その後 Google Play 版をアンインストールしてこのフォークをインストールし、同じ画面から「インポート」してください。
 
 ---
 
