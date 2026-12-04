@@ -8,14 +8,17 @@ Built with **Kotlin Multiplatform (KMP)**, Iron focuses on privacy, extensibilit
 
 ## 🍴 About this fork
 
-This is a fork of **[Iron](https://github.com/hag1987haaa/Iron-for-Android)** by hag1987haaa. It differs from the official app in two ways:
+This is a fork of **[Iron](https://github.com/hag1987haaa/Iron-for-Android)** by hag1987haaa. It differs from the official app in one way:
 
 - **Calories are calculated from your Health Connect data.** Iron reads your latest **weight, height, body fat, resting heart rate, VO2max and BMR** from Health Connect, so the estimate keeps up as they change. If there's no resting heart rate record (for example, your watch app writes heart rate and sleep but not resting heart rate), Iron estimates it from your heart rate during sleep. The profile values you enter in Iron's settings are only used when Health Connect has no value. The official Iron only *writes* to Health Connect and uses the values you enter.
-- **GPS works without Google Play Services** (e.g. GrapheneOS, or LineageOS without GApps). Iron uses Google's fused location when Play Services is available, and Android's own location service otherwise.
 
-The calorie model itself, and the GPS fallback, have been proposed to the official app ([#8](https://github.com/hag1987haaa/Iron-for-Android/pull/8), [#7](https://github.com/hag1987haaa/Iron-for-Android/pull/7)). Reading from Health Connect is specific to this fork.
+The improved calorie model and GPS without Google Play Services (e.g. GrapheneOS) are part of the official app too ([#8](https://github.com/hag1987haaa/Iron-for-Android/pull/8), [#7](https://github.com/hag1987haaa/Iron-for-Android/pull/7)). Otherwise this fork follows the official app.
 
-This fork isn't on Google Play: build it from source. It's signed with a different key, so it can't update the Google Play version of Iron.
+### 📦 Download
+
+This fork **isn't on Google Play**. Download the latest APK from **[Releases](https://github.com/tuxfoo/Iron-for-Android/releases)** and install it.
+
+It's signed with a different key from the Google Play version, so it can't be installed as an update over it. To switch, use **Settings → Phone → Backup & Restore → Export** in the Google Play version, uninstall it, install this fork, then **Import** your backup.
 
 ---
 
@@ -35,7 +38,7 @@ This fork isn't on Google Play: build it from source. It's signed with a differe
 
 ## 🛠 Setup
 
-1. Build and install **Iron** from this repository.
+1. Install **Iron**: this fork from [Releases](https://github.com/tuxfoo/Iron-for-Android/releases) (see [Download](#-download)).
 2. Install the **Iron for Pebble** watch app via a provider like **Cobble** or **Coreapp**.
 3. Grant necessary permissions: Location (Always), Notifications, and "Display over other apps" (required for the Assistant trigger).
 4. **This fork:** in Health Connect, allow Iron to read the body data you want used for calories (weight, height, body fat, resting heart rate, VO2max, BMR, plus heart rate and sleep for the resting heart rate estimate). Anything you don't allow falls back to the profile values in Iron's settings.
@@ -74,12 +77,13 @@ Kotlin Multiplatform (KMP) を採用し、広告なし、プライバシー重�
 
 ## 🍴 このフォークについて
 
-これは hag1987haaa 氏の **[Iron](https://github.com/hag1987haaa/Iron-for-Android)** のフォークです。公式版との違い:
+これは hag1987haaa 氏の **[Iron](https://github.com/hag1987haaa/Iron-for-Android)** のフォークです。公式版との違いは次の1点です:
 
 - **消費カロリーをヘルスコネクトのデータから計算します。** 最新の体重・身長・体脂肪率・安静時心拍数・VO2max・基礎代謝をヘルスコネクトから読み取ります。安静時心拍数の記録がない場合は、睡眠中の心拍数から推定します。Iron の設定で入力した値は、ヘルスコネクトに値がない場合のみ使用されます。公式版はヘルスコネクトへの書き込みのみを行います。
-- **Google Play 開発者サービスがなくても GPS が動作します**（GrapheneOS など）。
 
-読み取ったデータはスマホ内でのカロリー計算にのみ使用され、外部には送信されません。このフォークは Google Play では配布していません。
+読み取ったデータはスマホ内でのカロリー計算にのみ使用され、外部には送信されません。
+
+このフォークは **Google Play では配布していません**。最新の APK は **[Releases](https://github.com/tuxfoo/Iron-for-Android/releases)** からダウンロードできます。Google Play 版とは署名鍵が異なるため、上書きアップデートはできません。Google Play 版の「設定 → Phone → バックアップと復元 → エクスポート」でデータを書き出し、アンインストール後にこのフォークをインストールしてインポートしてください。
 
 ---
 
