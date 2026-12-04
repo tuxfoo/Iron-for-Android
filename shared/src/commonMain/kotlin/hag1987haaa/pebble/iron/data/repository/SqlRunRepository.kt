@@ -11,6 +11,7 @@ import hag1987haaa.pebble.iron.db.PebbleTrackerDatabase
 import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.model.LocationPoint
 import hag1987haaa.pebble.iron.domain.model.RunActivity
+import hag1987haaa.pebble.iron.domain.repository.ImportRunsResult
 import hag1987haaa.pebble.iron.domain.repository.RunRepository
 import hag1987haaa.pebble.iron.util.HealthUtils
 
@@ -41,6 +42,7 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
                     cadence = point.cadence?.toLong(),
                     power = point.power?.toLong(),
                     timestamp = point.timestamp.toString(),
+                    isSegmentStart = if (point.isSegmentStart) 1L else 0L,
                 )
             }
 
@@ -60,6 +62,10 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
                 maxPower = run.maxPower,
                 elevationGain = run.elevationGain,
                 healthConnectId = run.healthConnectId,
+                weatherCondition = run.weatherCondition,
+                temperatureC = run.temperatureC,
+                windSpeedMs = run.windSpeedMs,
+                notes = run.notes,
                 id = runId,
             )
         }
@@ -106,6 +112,10 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
                             maxPower = entity.maxPower,
                             elevationGain = entity.elevationGain,
                             healthConnectId = entity.healthConnectId,
+                            weatherCondition = entity.weatherCondition,
+                            temperatureC = entity.temperatureC,
+                            windSpeedMs = entity.windSpeedMs,
+                            notes = entity.notes,
                         )
                     } catch (_: Exception) {
                         null
@@ -128,6 +138,7 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
                     cadence = it.cadence?.toInt(),
                     power = it.power?.toInt(),
                     timestamp = Instant.parse(it.timestamp),
+                    isSegmentStart = it.isSegmentStart != 0L,
                 )
             }
 
@@ -154,15 +165,28 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
                 maxPower = runEntity.maxPower,
                 elevationGain = runEntity.elevationGain,
                 healthConnectId = runEntity.healthConnectId,
+                weatherCondition = runEntity.weatherCondition,
+                temperatureC = runEntity.temperatureC,
+                windSpeedMs = runEntity.windSpeedMs,
+                notes = runEntity.notes,
                 route = locations,
             )
         }
     }
 
-    override suspend fun importRuns(runs: List<RunActivity>) = withContext(Dispatchers.IO) {
+    override suspend fun importRuns(runs: List<RunActivity>): ImportRunsResult = withContext(Dispatchers.IO) {
+        var importedCount = 0
+        var skippedCount = 0
         queries.transaction {
+            val existingStartTimes = queries.getAllRuns().executeAsList().mapTo(mutableSetOf()) { it.startTime }
             runs.forEach { run ->
-                queries.insertRun(run.name, run.type.name, run.startTime.toString())
+                val startTimeKey = run.startTime.toString()
+                if (!existingStartTimes.add(startTimeKey)) {
+                    skippedCount++
+                    return@forEach
+                }
+
+                queries.insertRun(run.name, run.type.name, startTimeKey)
                 val runId = queries.lastInsertId().executeAsOne()
 
                 run.route.forEach { point ->
@@ -177,6 +201,7 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
                         cadence = point.cadence?.toLong(),
                         power = point.power?.toLong(),
                         timestamp = point.timestamp.toString(),
+                        isSegmentStart = if (point.isSegmentStart) 1L else 0L,
                     )
                 }
 
@@ -195,11 +220,17 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
                     avgPower = run.avgPower,
                     maxPower = run.maxPower,
                     elevationGain = run.elevationGain,
-                    healthConnectId = run.healthConnectId,
+                    healthConnectId = null,
+                    weatherCondition = run.weatherCondition,
+                    temperatureC = run.temperatureC,
+                    windSpeedMs = run.windSpeedMs,
+                    notes = run.notes,
                     id = runId,
                 )
+                importedCount++
             }
         }
+        ImportRunsResult(importedCount = importedCount, skippedCount = skippedCount)
     }
 
     override suspend fun getRunDetails(runId: Long): RunActivity? = withContext(Dispatchers.IO) {
@@ -215,6 +246,7 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
                 cadence = it.cadence?.toInt(),
                 power = it.power?.toInt(),
                 timestamp = Instant.parse(it.timestamp),
+                isSegmentStart = it.isSegmentStart != 0L,
             )
         }
 
@@ -241,6 +273,10 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
             maxPower = runEntity.maxPower,
             elevationGain = runEntity.elevationGain,
             healthConnectId = runEntity.healthConnectId,
+            weatherCondition = runEntity.weatherCondition,
+            temperatureC = runEntity.temperatureC,
+            windSpeedMs = runEntity.windSpeedMs,
+            notes = runEntity.notes,
             route = locations,
         )
     }
@@ -254,6 +290,22 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
 
     override suspend fun updateRunName(runId: Long, name: String) = withContext(Dispatchers.IO) {
         queries.updateRunName(name, runId)
+    }
+
+    override suspend fun updateRunWeatherAndNotes(
+        runId: Long,
+        weatherCondition: String?,
+        temperatureC: Double?,
+        windSpeedMs: Double?,
+        notes: String?,
+    ) = withContext(Dispatchers.IO) {
+        queries.updateRunWeatherAndNotes(
+            weatherCondition = weatherCondition,
+            temperatureC = temperatureC,
+            windSpeedMs = windSpeedMs,
+            notes = notes,
+            id = runId,
+        )
     }
 
     override suspend fun updateActivityType(runId: Long, type: ActivityType, profile: hag1987haaa.pebble.iron.domain.model.CalorieProfile?) = withContext(Dispatchers.IO) {
@@ -284,5 +336,49 @@ class SqlRunRepository(db: PebbleTrackerDatabase) : RunRepository {
 
     override suspend fun updateHealthConnectId(runId: Long, healthConnectId: String?) = withContext(Dispatchers.IO) {
         queries.updateHealthConnectId(healthConnectId, runId)
+    }
+
+    override suspend fun updateRunTelemetry(run: RunActivity) = withContext(Dispatchers.IO) {
+        if (run.id == 0L) return@withContext
+        queries.transaction {
+            queries.deleteLocationsForRun(run.id)
+            run.route.forEach { point ->
+                queries.insertLocation(
+                    runId = run.id,
+                    latitude = point.latitude,
+                    longitude = point.longitude,
+                    altitude = point.altitude,
+                    speed = point.speed,
+                    heartRate = point.heartRate?.toLong(),
+                    steps = point.steps?.toLong(),
+                    cadence = point.cadence?.toLong(),
+                    power = point.power?.toLong(),
+                    timestamp = point.timestamp.toString(),
+                    isSegmentStart = if (point.isSegmentStart) 1L else 0L,
+                )
+            }
+            queries.updateRun(
+                name = run.name,
+                endTime = run.endTime?.toString(),
+                distanceMeters = run.distanceMeters,
+                durationSeconds = run.durationSeconds,
+                averagePaceSecondsPerKm = run.averagePaceSecondsPerKm,
+                calories = run.calories,
+                steps = run.steps?.toLong(),
+                avgHeartRate = run.avgHeartRate,
+                maxHeartRate = run.maxHeartRate,
+                avgCadence = run.avgCadence,
+                maxCadence = run.maxCadence,
+                avgPower = run.avgPower,
+                maxPower = run.maxPower,
+                elevationGain = run.elevationGain,
+                healthConnectId = run.healthConnectId,
+                weatherCondition = run.weatherCondition,
+                temperatureC = run.temperatureC,
+                windSpeedMs = run.windSpeedMs,
+                notes = run.notes,
+                id = run.id,
+            )
+        }
     }
 }

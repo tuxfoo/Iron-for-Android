@@ -13,6 +13,7 @@ import androidx.health.connect.client.units.Length
 import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.model.HealthBodyMetrics
 import hag1987haaa.pebble.iron.domain.model.RunActivity
+import hag1987haaa.pebble.iron.domain.model.hasValidGpsCoordinate
 import kotlinx.datetime.toJavaInstant
 import java.time.Instant
 import java.time.ZoneOffset
@@ -244,10 +245,7 @@ class HealthConnectManager(private val context: Context) {
             // 1. 運動ルートの作成 (ルート権限が付与されている場合のみ付与)
             val canWriteRoute = granted.contains(routePermission)
             val validRoutePoints = if (canWriteRoute && sanitizedRun.route.isNotEmpty()) {
-                val filtered = sanitizedRun.route.filter { pt ->
-                    pt.latitude.isFinite() && pt.latitude in -90.0..90.0 &&
-                        pt.longitude.isFinite() && pt.longitude in -180.0..180.0
-                }
+                val filtered = sanitizedRun.route.filter { pt -> pt.hasValidGpsCoordinate() }
                 // 長時間ワークアウト等でポイント数が極端に多い場合、Binder IPC 制限 (TransactionTooLargeException) を防ぐため最大 7,500 点に安全に間引く
                 val maxRoutePoints = 7500
                 if (filtered.size > maxRoutePoints) {
@@ -282,15 +280,27 @@ class HealthConnectManager(private val context: Context) {
             // 2. エクササイズセッションの作成
             val exerciseType = when (sanitizedRun.type) {
                 ActivityType.RUNNING -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+                ActivityType.TRAIL_RUNNING -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
                 ActivityType.WALKING -> ExerciseSessionRecord.EXERCISE_TYPE_WALKING
                 ActivityType.CYCLING -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING
+                ActivityType.MTB -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING
                 ActivityType.HIKING -> ExerciseSessionRecord.EXERCISE_TYPE_HIKING
                 ActivityType.KAYAKING -> ExerciseSessionRecord.EXERCISE_TYPE_PADDLING
                 ActivityType.ROWING -> ExerciseSessionRecord.EXERCISE_TYPE_ROWING
+                ActivityType.SKIING -> ExerciseSessionRecord.EXERCISE_TYPE_SKIING
+                ActivityType.SNOWBOARDING -> ExerciseSessionRecord.EXERCISE_TYPE_SNOWBOARDING
+                ActivityType.SUP -> ExerciseSessionRecord.EXERCISE_TYPE_PADDLING
+                ActivityType.INLINE_SKATING -> ExerciseSessionRecord.EXERCISE_TYPE_SKATING
+                ActivityType.TREADMILL -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL
+                ActivityType.INDOOR_CYCLING -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY
+                ActivityType.STRENGTH_TRAINING -> ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING
+                ActivityType.CLIMBING -> ExerciseSessionRecord.EXERCISE_TYPE_ROCK_CLIMBING
+                ActivityType.BOULDERING -> ExerciseSessionRecord.EXERCISE_TYPE_ROCK_CLIMBING
                 ActivityType.OTHER -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
             }
 
-            val metadata = HealthMetadata(clientRecordId = "iron_session_$startTimeMillis")
+            val recordVersion = System.currentTimeMillis()
+            val metadata = HealthMetadata(clientRecordId = "iron_session_$startTimeMillis", clientRecordVersion = recordVersion)
 
             @Suppress("RestrictedApi")
             fun buildSessionRecord(route: ExerciseRoute?): ExerciseSessionRecord {
@@ -301,7 +311,7 @@ class HealthConnectManager(private val context: Context) {
                     endZoneOffset = zoneOffset,
                     exerciseType = exerciseType,
                     title = (run.name ?: "Workout").ifBlank { "Workout" },
-                    notes = "Recorded via Iron for pebble",
+                    notes = run.notes?.takeIf { it.isNotBlank() } ?: "Recorded via Iron for pebble",
                     metadata = metadata,
                     exerciseRoute = route,
                 )
@@ -327,7 +337,7 @@ class HealthConnectManager(private val context: Context) {
                             endTime = endTime,
                             endZoneOffset = zoneOffset,
                             elevation = Length.meters(it),
-                            metadata = HealthMetadata(clientRecordId = "iron_elev_$startTimeMillis")
+                            metadata = HealthMetadata(clientRecordId = "iron_elev_$startTimeMillis", clientRecordVersion = recordVersion)
                         )
                     } catch (e: Exception) {
                         Log.w("HealthConnect", "Skipping invalid ElevationGainedRecord: ${e.message}")
@@ -348,7 +358,7 @@ class HealthConnectManager(private val context: Context) {
                             endTime = endTime,
                             endZoneOffset = zoneOffset,
                             distance = Length.meters(distMeters),
-                            metadata = HealthMetadata(clientRecordId = "iron_dist_$startTimeMillis")
+                            metadata = HealthMetadata(clientRecordId = "iron_dist_$startTimeMillis", clientRecordVersion = recordVersion)
                         )
                         records.add(distanceRecord)
                     } catch (e: Exception) {
@@ -387,7 +397,7 @@ class HealthConnectManager(private val context: Context) {
                             endTime = endTime,
                             endZoneOffset = zoneOffset,
                             samples = samples,
-                            metadata = HealthMetadata(clientRecordId = "iron_hr_$startTimeMillis")
+                            metadata = HealthMetadata(clientRecordId = "iron_hr_$startTimeMillis", clientRecordVersion = recordVersion)
                         )
                     } catch (e: Exception) {
                         Log.w("HealthConnect", "Skipping invalid HeartRateRecord: ${e.message}")
@@ -408,7 +418,7 @@ class HealthConnectManager(private val context: Context) {
                             endTime = endTime,
                             endZoneOffset = zoneOffset,
                             energy = Energy.kilocalories(it),
-                            metadata = HealthMetadata(clientRecordId = "iron_cal_$startTimeMillis")
+                            metadata = HealthMetadata(clientRecordId = "iron_cal_$startTimeMillis", clientRecordVersion = recordVersion)
                         )
                     } catch (e: Exception) {
                         Log.w("HealthConnect", "Skipping invalid ActiveCaloriesBurnedRecord: ${e.message}")
@@ -429,7 +439,7 @@ class HealthConnectManager(private val context: Context) {
                             startZoneOffset = zoneOffset,
                             endTime = endTime,
                             endZoneOffset = zoneOffset,
-                            metadata = HealthMetadata(clientRecordId = "iron_steps_$startTimeMillis")
+                            metadata = HealthMetadata(clientRecordId = "iron_steps_$startTimeMillis", clientRecordVersion = recordVersion)
                         )
                     } catch (e: Exception) {
                         Log.w("HealthConnect", "Skipping invalid StepsRecord: ${e.message}")

@@ -83,6 +83,7 @@ object AndroidDependencies {
         settings.isMusicControlEnabled = prefs.getBoolean("music_enabled", false)
         settings.isTouchControlEnabled = prefs.getBoolean("touch_enabled", false)
         settings.isMapSwipePanEnabled = prefs.getBoolean("map_swipe_pan_enabled", true)
+        settings.isMapHeadingUp = prefs.getBoolean("map_heading_up_enabled", false)
         settings.isLongPressEnabled = prefs.getBoolean("longpress_enabled", false)
         settings.upLongPressMode = hag1987haaa.pebble.iron.domain.settings.LongPressMode.valueOf(
             prefs.getString("longpress_up_mode", hag1987haaa.pebble.iron.domain.settings.LongPressMode.MUSIC.name) ?: hag1987haaa.pebble.iron.domain.settings.LongPressMode.MUSIC.name
@@ -160,7 +161,18 @@ object AndroidDependencies {
         settings.autoShowMapAfterTimeNotificationSeconds = prefs.getInt("time_auto_show_map_sec", oldAutoShowMap)
         
         // 心拍ゾーン通知設定の読み込み
-        settings.isHrZoneNotificationEnabled = prefs.getBoolean("hr_zone_notif_enabled", false)
+        val legacyHrZoneEnabled = prefs.getBoolean("hr_zone_notif_enabled", false)
+        val actHrEnabledStr = prefs.getString("activity_hr_enabled", null)
+        if (!actHrEnabledStr.isNullOrEmpty()) {
+            val map = actHrEnabledStr.split(",").filter { it.contains(":") }.associate {
+                val (k, v) = it.split(":")
+                k to v.toBoolean()
+            }
+            settings.activityHrZoneEnabled = settings.activityHrZoneEnabled + map
+        } else if (legacyHrZoneEnabled) {
+            // 既存ユーザー互換: 旧グローバルON設定を全種別の初期値へ引き継ぐ
+            settings.isHrZoneNotificationEnabled = true
+        }
         settings.hrZoneOutDurationSeconds = prefs.getInt("hr_zone_out_duration_sec", 10)
         settings.hrZoneRepeatIntervalSeconds = prefs.getInt("hr_zone_repeat_interval_sec", 20)
         prefs.getString("activity_hr_mins", null)?.let { str ->
@@ -226,14 +238,43 @@ object AndroidDependencies {
             }
         }
         settings.isMetric = prefs.getBoolean("is_metric", true)
+        settings.bodyUnit = hag1987haaa.pebble.iron.domain.settings.BodyUnit.fromNameOrNull(
+            prefs.getString("body_unit", null)
+        ) ?: if (settings.isMetric) {
+            hag1987haaa.pebble.iron.domain.settings.BodyUnit.METRIC
+        } else {
+            hag1987haaa.pebble.iron.domain.settings.BodyUnit.IMPERIAL
+        }
+        settings.temperatureUnit = hag1987haaa.pebble.iron.domain.settings.TemperatureUnit.fromNameOrNull(
+            prefs.getString("temperature_unit", null)
+        ) ?: if (settings.isMetric) {
+            hag1987haaa.pebble.iron.domain.settings.TemperatureUnit.CELSIUS
+        } else {
+            hag1987haaa.pebble.iron.domain.settings.TemperatureUnit.FAHRENHEIT
+        }
+        settings.windSpeedUnit = hag1987haaa.pebble.iron.domain.settings.WindSpeedUnit.fromNameOrNull(
+            prefs.getString("wind_speed_unit", null)
+        ) ?: if (settings.isMetric) {
+            hag1987haaa.pebble.iron.domain.settings.WindSpeedUnit.MS
+        } else {
+            hag1987haaa.pebble.iron.domain.settings.WindSpeedUnit.MPH
+        }
         
         // 自動エクスポート設定
         settings.isAutoExportTcxEnabled = prefs.getBoolean("auto_export_tcx", false)
         settings.isAutoExportGpxEnabled = prefs.getBoolean("auto_export_gpx", false)
+        settings.isAutoExportFitEnabled = prefs.getBoolean("auto_export_fit", false)
         settings.autoExportTcxUri = prefs.getString("auto_export_tcx_uri", null)
         settings.autoExportGpxUri = prefs.getString("auto_export_gpx_uri", null)
+        settings.autoExportFitUri = prefs.getString("auto_export_fit_uri", null)
         
         settings.hrSamplingInterval = prefs.getInt("hr_interval", 0)
+        prefs.getString("enabled_activity_types", null)?.let { str ->
+            val list = str.split(",").filter { it.isNotEmpty() }
+            if (list.isNotEmpty()) {
+                settings.enabledActivityTypes = list
+            }
+        }
         settings.lastActivityType = prefs.getString("last_activity_type", ActivityType.RUNNING.name) ?: ActivityType.RUNNING.name
         
         val lastMidId = prefs.getInt("last_mid_id", -1)
@@ -332,6 +373,7 @@ object AndroidDependencies {
                 putBoolean("music_enabled", settings.isMusicControlEnabled)
                 putBoolean("touch_enabled", settings.isTouchControlEnabled)
                 putBoolean("map_swipe_pan_enabled", settings.isMapSwipePanEnabled)
+                putBoolean("map_heading_up_enabled", settings.isMapHeadingUp)
                 putBoolean("longpress_enabled", settings.isLongPressEnabled)
                 putString("longpress_up_mode", settings.upLongPressMode.name)
                 putString("longpress_select_mode", settings.selectLongPressMode.name)
@@ -379,6 +421,7 @@ object AndroidDependencies {
                 putInt("dist_auto_show_map_sec", settings.autoShowMapAfterDistNotificationSeconds)
                 putInt("time_auto_show_map_sec", settings.autoShowMapAfterTimeNotificationSeconds)
                 putBoolean("hr_zone_notif_enabled", settings.isHrZoneNotificationEnabled)
+                putString("activity_hr_enabled", settings.activityHrZoneEnabled.entries.joinToString(",") { "${it.key}:${it.value}" })
                 putInt("hr_zone_out_duration_sec", settings.hrZoneOutDurationSeconds)
                 putInt("hr_zone_repeat_interval_sec", settings.hrZoneRepeatIntervalSeconds)
                 putString("activity_hr_mins", settings.activityHrZoneMins.entries.joinToString(",") { "${it.key}:${it.value}" })
@@ -389,13 +432,19 @@ object AndroidDependencies {
                 putString("mid_types", settings.enabledMidTypes.joinToString(","))
                 putString("lower_types", settings.enabledLowerTypes.joinToString(","))
                 putBoolean("is_metric", settings.isMetric)
+                putString("body_unit", settings.bodyUnit.name)
+                putString("temperature_unit", settings.temperatureUnit.name)
+                putString("wind_speed_unit", settings.windSpeedUnit.name)
                 
                 putBoolean("auto_export_tcx", settings.isAutoExportTcxEnabled)
                 putBoolean("auto_export_gpx", settings.isAutoExportGpxEnabled)
+                putBoolean("auto_export_fit", settings.isAutoExportFitEnabled)
                 putString("auto_export_tcx_uri", settings.autoExportTcxUri)
                 putString("auto_export_gpx_uri", settings.autoExportGpxUri)
+                putString("auto_export_fit_uri", settings.autoExportFitUri)
                 
                 putInt("hr_interval", settings.hrSamplingInterval)
+                putString("enabled_activity_types", settings.enabledActivityTypes.joinToString(","))
                 putString("last_activity_type", settings.lastActivityType)
                 putInt("last_mid_id", settings.lastMidId)
                 putInt("last_lower_id", settings.lastLowerId)
@@ -461,6 +510,7 @@ object AndroidDependencies {
             bleHrManager = bleHeartRateManager,
             bleCscManager = bleCscManager,
             blePowerManager = blePowerManager,
+            weatherFetcher = hag1987haaa.pebble.iron.weather.OpenMeteoWeatherFetcher(),
             scope = MainScope()
         )
         

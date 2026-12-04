@@ -69,8 +69,18 @@
     <string name="activity_kayaking">Kayaking</string>
     <string name="activity_rowing">Rowing</string>
     <string name="activity_other">Other</string>
+    <string name="activity_trail_running">Trail Run</string>
+    <string name="activity_mtb">MTB</string>
+    <string name="activity_skiing">Skiing</string>
+    <string name="activity_snowboarding">Snowboarding</string>
+    <string name="activity_sup">SUP</string>
+    <string name="activity_inline_skating">Inline Skating</string>
+    <string name="activity_treadmill">Treadmill</string>
+    <string name="activity_indoor_cycling">Indoor Cycling</string>
+    <string name="activity_strength_training">Strength Training</string>
 
     <string name="settings_tab_phone">Phone</string>
+    <string name="settings_tab_workout">Workout</string>
     <string name="settings_tab_watch">Watch</string>
     <string name="settings_tab_sensors">Sensors</string>
     <string name="settings_section_sensor_priority">Data Priority</string>
@@ -86,7 +96,7 @@
     <string name="settings_label_weight">Weight (kg)</string>
     <string name="settings_label_weight_desc">Used for calculating calories burned during workouts</string>
     <string name="settings_optional_title">Optional body data</string>
-    <string name="settings_optional_desc">Makes the calorie estimate more accurate. Leave empty if unknown.</string>
+    <string name="settings_optional_desc">Makes the calorie estimate more accurate. Standard default values are used automatically for any fields left blank.</string>
     <string name="settings_label_height">Height</string>
     <string name="settings_height_desc">Used to estimate resting energy when BMR and body fat aren't set</string>
     <string name="settings_label_body_fat">Body fat</string>
@@ -129,6 +139,8 @@
     <string name="settings_hc_title">Health Connect Settings</string>
     <string name="settings_hc_desc">Sync your workout records (distance, route, heart rate, steps, calories) with other health apps. You can choose which data to sync in the following system settings.</string>
     <string name="settings_hc_button_manage">Manage Permissions</string>
+    <string name="settings_hc_duplicate_warning_title">Preventing duplicate steps</string>
+    <string name="settings_hc_duplicate_warning_desc">If your companion app (official Pebble app, Gravel, or Rebble) already syncs daily steps from your watch, writing steps from Iron can cause steps to be counted twice.\nTo avoid duplicates, uncheck the \"Steps\" write permission in the Health Connect settings above.\n(Workout steps will still be preserved in exported TCX/GPX files.)</string>
     <string name="settings_hc_rationale_title">Health Connect Sync</string>
     <string name="settings_hc_rationale_text">Permissions are required to sync workout records (heart rate, distance, route, steps, calories) with Health Connect.\n\nThis allows you to see Iron data in other health management apps.</string>
     <string name="settings_hc_button_settings">To Settings</string>
@@ -280,8 +292,8 @@
     <string name="detail_sync_hc_success">Synced to Health Connect!</string>
     <string name="detail_sync_hc_already">Already synced to Health Connect</string>
     <string name="settings_unit_title">Unit System</string>
-    <string name="settings_unit_metric">Metric (km, kg)</string>
-    <string name="settings_unit_imperial">Imperial (mile, lb)</string>
+    <string name="settings_unit_metric">Metric (km, kg, °C, m/s)</string>
+    <string name="settings_unit_imperial">Imperial (mi, lb, °F, mph)</string>
     <string name="settings_section_mid_data">Middle Display Items</string>
     <string name="settings_mid_data_desc">Configure items to display in ACTIVE mode. Press SELECT on Pebble to cycle through these items.</string>
     <string name="settings_reset_to_default">Reset to Default</string>
@@ -381,6 +393,8 @@
     <string name="settings_map_auto_close_off">Off (Manual exit)</string>
     <string name="settings_map_swipe_pan_title">Map Swipe Action</string>
     <string name="settings_map_swipe_pan_desc">ON: Pan map with swipes / OFF: Keep music controls active on map screen</string>
+    <string name="settings_map_heading_up_title">Map Orientation (Heading Up)</string>
+    <string name="settings_map_heading_up_desc">ON: Heading Up (facing direction) / OFF: North Up</string>
     <!-- Map Colors -->
     <string name="settings_map_colors_header">Map Colors</string>
     <string name="settings_map_route_color_title">Tracked Route Color</string>
@@ -409,4 +423,69 @@
     <string name="settings_gpx_course_title">GPX Planned Courses</string>
     <string name="settings_gpx_course_desc">Import GPX files, toggle planned routes on map, and sync to watch</string>
     <string name="settings_gpx_course_btn">Manage Courses</string>
+    <!-- Workout Profile Settings -->
+    <string name="settings_section_workout_profile">Workout Profiles</string>
+    <string name="settings_workout_profile_desc">Configure heart rate zone alerts, initial map zoom, and watch display items per workout type.</string>
+    <string name="settings_workout_profile_editing">Editing profile</string>
+    <string name="settings_section_common">Common Settings</string>
+    <string name="settings_profile_map_zoom_title">Initial Map Zoom</string>
+    <string name="settings_notif_hr_zone_common_title">Heart Rate Zone Alert (Common)</string>
+    <string name="settings_notif_hr_zone_common_desc">Alert timing shared across all workouts. Enable/disable and target BPM ranges are set per workout profile above.</string>
+    <string name="settings_profile_copy_button">Copy from another workout</string>
+    <string name="settings_profile_copy_title">Copy settings to %1$s</string>
+    <string name="settings_profile_copy_source_label">Copy from</string>
+    <string name="settings_profile_copy_items_label">Items to copy</string>
+    <string name="settings_profile_copy_confirm">Copy</string>
+    <string name="settings_workout_order_title">Workout List &amp; Order</string>
+    <string name="settings_workout_order_desc">Choose which workouts appear on Pebble and Home, and reorder them via drag or arrows.</string>
+    <string name="settings_workout_order_reset_title">Reset workout list?</string>
+    <string name="settings_workout_order_reset_desc">All workout types will be enabled in the default order.</string>
+    <string name="settings_workout_hidden_label">Hidden</string>
+    <string name="settings_profile_gps_title">GPS Tracking</string>
+    <string name="settings_profile_gps_on">ON (Outdoor)</string>
+    <string name="settings_profile_gps_off">OFF (Indoor)</string>
+    <string name="settings_profile_gps_off_desc">GPS tracking and watch auto-open map are disabled for this indoor workout.</string>
+
+    <!-- Weather & Notes on Detail Screen -->
+    <string name="detail_weather_notes_title">Weather &amp; Notes</string>
+    <string name="detail_weather_notes_empty">Add weather, temperature, wind, or notes</string>
+    <string name="detail_weather_condition_label">Weather</string>
+    <string name="detail_weather_sunny">Sunny</string>
+    <string name="detail_weather_cloudy">Cloudy</string>
+    <string name="detail_weather_rainy">Rainy</string>
+    <string name="detail_weather_snowy">Snowy</string>
+    <string name="detail_weather_temp_label">Temperature</string>
+    <string name="detail_weather_wind_label">Wind Speed</string>
+    <string name="detail_wind_calm">Calm</string>
+    <string name="detail_wind_moderate">Moderate</string>
+    <string name="detail_wind_strong">Strong</string>
+    <string name="detail_notes_label">Notes</string>
+    <string name="detail_notes_placeholder">How did you feel? Course conditions, gear, etc.</string>
+    <string name="detail_edit">Edit</string>
+    <string name="detail_cancel">Cancel</string>
+
+    <!-- Backup & Restore -->
+    <string name="settings_backup_title">Backup &amp; Restore</string>
+    <string name="settings_backup_desc">Export all workout history (including weather &amp; notes) and app settings to a single JSON file for device migration.</string>
+    <string name="settings_backup_export_btn">Export</string>
+    <string name="settings_backup_import_btn">Import</string>
+
+    <!-- Indoor GPX export notes -->
+    <string name="export_dialog_gpx_indoor_note">GPX export is unavailable because this workout has no GPS route. Use FIT or TCX to export heart rate, calories, and duration.</string>
+    <string name="settings_auto_export_fit">Auto-Export FIT (Beta)</string>
+    <string name="settings_auto_export_indoor_gpx_note">Note: GPX auto-export is automatically skipped for indoor workouts without GPS data. FIT and TCX auto-export work for both indoor and outdoor workouts.</string>
+
+    <!-- Climbing & Bouldering + FIT Beta -->
+    <string name="activity_climbing">Climbing</string>
+    <string name="activity_bouldering">Bouldering</string>
+    <string name="export_dialog_fit_button">FIT (Beta)</string>
+    <string name="export_dialog_fit_desc">FIT (Beta): Binary format with exact workout type (all 18 activities), heart rate, cadence, power, and indoor support.</string>
+
+    <!-- Per-category unit customization -->
+    <string name="settings_unit_custom_title">Customize Units</string>
+    <string name="settings_unit_custom_desc">Mix and match distance, weight, temperature, and wind speed units individually.</string>
+    <string name="settings_unit_distance_label">Distance / Speed / Altitude</string>
+    <string name="settings_unit_body_label">Weight / Height</string>
+    <string name="settings_unit_temp_label">Temperature</string>
+    <string name="settings_unit_wind_label">Wind Speed</string>
 </resources>

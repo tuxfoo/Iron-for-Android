@@ -14,8 +14,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class FakeLocationTracker : LocationTracker {
-    override fun startTracking(): Flow<LocationPoint> = emptyFlow()
-    override fun stopTracking() {}
+    var startTrackingCallCount = 0
+    var stopTrackingCallCount = 0
+    override fun startTracking(): Flow<LocationPoint> {
+        startTrackingCallCount++
+        return emptyFlow()
+    }
+    override fun stopTracking() {
+        stopTrackingCallCount++
+    }
 }
 
 class FakePebbleMessenger : PebbleMessenger {
@@ -211,5 +218,54 @@ class RunTrackerEngineHrZoneTest {
         // リピート間隔が 0（オフ）の場合、その後何秒経っても再アラームは鳴らない
         repeat(60) { engine.checkHeartRateZoneNotification(110) }
         assertEquals(listOf(20, 22), messenger.sentNotifications)
+    }
+
+    @Test
+    fun testPerActivityHrZoneNotificationEnabled() {
+        val settings = AppSettings().apply {
+            setHrZoneNotificationEnabled(ActivityType.RUNNING, true)
+            setHrZoneNotificationEnabled(ActivityType.WALKING, false)
+            hrZoneOutDurationSeconds = 5
+            hrZoneRepeatIntervalSeconds = 0
+            setHrZoneMin(ActivityType.RUNNING, 130)
+            setHrZoneMax(ActivityType.RUNNING, 160)
+            setHrZoneMin(ActivityType.WALKING, 95)
+            setHrZoneMax(ActivityType.WALKING, 125)
+        }
+        val messenger = FakePebbleMessenger()
+        val engine = createEngine(settings, messenger)
+
+        // デフォルトの RUNNING は有効なので 5秒後に 22 (HR TOO LOW) が鳴る
+        repeat(5) { engine.checkHeartRateZoneNotification(100) }
+        assertEquals(listOf(22), messenger.sentNotifications)
+
+        // WALKING に切り替えると OFF なので一切鳴らない
+        engine.setActivityType(ActivityType.WALKING)
+        repeat(10) { engine.checkHeartRateZoneNotification(150) }
+        assertEquals(listOf(22), messenger.sentNotifications)
+    }
+
+    @Test
+    fun testIndoorWorkoutSkipsGpsAndStartsImmediately() {
+        val locationTracker = FakeLocationTracker()
+        val messenger = FakePebbleMessenger()
+        val engine = RunTrackerEngine(
+            locationTracker = locationTracker,
+            pebbleMessenger = messenger,
+            appSettings = AppSettings(),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        )
+
+        engine.setActivityType(ActivityType.TREADMILL)
+        engine.prepare()
+
+        // 屋内種別は GPS を起動せず即 READY になる
+        assertEquals(0, locationTracker.startTrackingCallCount)
+        assertEquals(RunStatus.READY, engine.statistics.value.status)
+
+        // GPS 測位なしでも即 ACTIVE 開始できる
+        engine.start()
+        assertEquals(RunStatus.ACTIVE, engine.statistics.value.status)
+        engine.pause()
     }
 }

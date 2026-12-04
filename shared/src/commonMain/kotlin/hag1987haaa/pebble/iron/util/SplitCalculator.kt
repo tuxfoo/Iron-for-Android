@@ -1,6 +1,7 @@
 package hag1987haaa.pebble.iron.util
 
 import hag1987haaa.pebble.iron.domain.model.LocationPoint
+import hag1987haaa.pebble.iron.domain.model.hasValidGpsCoordinate
 import kotlin.math.roundToLong
 
 data class SplitItem(
@@ -17,11 +18,12 @@ data class SplitItem(
 object SplitCalculator {
     const val METERS_PER_KM = 1000.0
     const val METERS_PER_MILE = 1609.344
+    const val PAUSE_GAP_MS = 10_000L
 
     /**
      * GPSルートから指定単位（1kmまたは1マイル）ごとのスプリット（ラップタイム一覧）を計算します。
-     * 一時停止（isSegmentStart）の期間はアクティブなラップタイムから除外され、
-     * 各ラップの一時停止時間（pausedDurationSeconds）として集計されます。
+     * 一時停止（isSegmentStart、または1秒〜数秒間隔の記録における10秒以上のギャップ）の期間は
+     * アクティブなラップタイムから除外され、各ラップの一時停止時間（pausedDurationSeconds）として集計されます。
      *
      * @param route 位置情報のリスト
      * @param isMetric trueなら1km単位、falseなら1マイル単位
@@ -33,10 +35,19 @@ object SplitCalculator {
         isMetric: Boolean = true,
         minPartialDistanceMeters: Double = 30.0
     ): List<SplitItem> {
-        if (route.size < 2) return emptyList()
+        val gpsRoute = route.filter { it.hasValidGpsCoordinate() }
+        if (gpsRoute.size < 2) return emptyList()
 
         val unitMeters = if (isMetric) METERS_PER_KM else METERS_PER_MILE
         val splits = mutableListOf<SplitItem>()
+
+        // 過去データ（isSegmentStart 未保存のDBレコード）でも一時停止ギャップを正確に検出できるよう、
+        // ルート全体のサンプリング間隔（中央値）を算出する
+        val positiveIntervals = (1 until gpsRoute.size)
+            .map { (gpsRoute[it].timestamp.toEpochMilliseconds() - gpsRoute[it - 1].timestamp.toEpochMilliseconds()).coerceAtLeast(0L) }
+            .filter { it > 0L }
+            .sorted()
+        val medianDtMs = if (positiveIntervals.isNotEmpty()) positiveIntervals[positiveIntervals.size / 2] else 0L
 
         var splitNumber = 1
         var currentSplitDist = 0.0
@@ -44,16 +55,19 @@ object SplitCalculator {
         var currentSplitPausedDuration = 0.0
         var currentSplitElevationGain = 0.0
         val currentSplitHeartRates = mutableListOf<Int>()
+        var allRouteIdx = 0
 
-        for (i in 1 until route.size) {
-            val p1 = route[i - 1]
-            val p2 = route[i]
+        for (i in 1 until gpsRoute.size) {
+            val p1 = gpsRoute[i - 1]
+            val p2 = gpsRoute[i]
 
             val d = LocationUtils.calculateDistance(p1.latitude, p1.longitude, p2.latitude, p2.longitude)
             val dtMs = (p2.timestamp.toEpochMilliseconds() - p1.timestamp.toEpochMilliseconds()).coerceAtLeast(0L)
             val dt = dtMs / 1000.0
 
-            val isPaused = p2.isSegmentStart
+            val impliedSpeedMps = if (dt > 0.0) d / dt else 0.0
+            val isGapPause = dtMs >= PAUSE_GAP_MS && (impliedSpeedMps < 0.5 || medianDtMs in 1L..5_000L)
+            val isPaused = p2.isSegmentStart || isGapPause
             val activeDt = if (isPaused) 0.0 else dt
             val pausedDt = if (isPaused) dt else 0.0
 
@@ -61,7 +75,12 @@ object SplitCalculator {
             val alt2 = p2.altitude
             val stepElev = if (alt1 != null && alt2 != null && alt2 > alt1) alt2 - alt1 else 0.0
 
-            p2.heartRate?.let { currentSplitHeartRates.add(it) }
+            // GPS欠損区間（オフライン補完点など）の心拍もタイムスタンプ範囲でスプリット平均に含める
+            val p2TsMs = p2.timestamp.toEpochMilliseconds()
+            while (allRouteIdx < route.size && route[allRouteIdx].timestamp.toEpochMilliseconds() <= p2TsMs) {
+                route[allRouteIdx].heartRate?.let { currentSplitHeartRates.add(it) }
+                allRouteIdx++
+            }
 
             // 今回の区間を進める
             var remainingD = d

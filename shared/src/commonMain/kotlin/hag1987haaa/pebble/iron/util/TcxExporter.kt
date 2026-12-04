@@ -1,7 +1,8 @@
 package hag1987haaa.pebble.iron.util
 
-import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.model.RunActivity
+import hag1987haaa.pebble.iron.domain.model.WorkoutTypeRegistry
+import hag1987haaa.pebble.iron.domain.model.hasValidGpsCoordinate
 import kotlinx.datetime.Instant
 
 object TcxExporter {
@@ -24,11 +25,7 @@ object TcxExporter {
 
         sb.append("  <Activities>\n")
         
-        val sportType = when(run.type) {
-            ActivityType.RUNNING -> "Running"
-            ActivityType.CYCLING -> "Biking"
-            else -> "Other"
-        }
+        val sportType = WorkoutTypeRegistry.getDefinition(run.type).tcxSportType
         
         sb.append("    <Activity Sport=\"$sportType\">\n")
         sb.append("      <Id>${run.startTime}</Id>\n")
@@ -70,10 +67,12 @@ object TcxExporter {
 
             sb.append("          <Trackpoint>\n")
             sb.append("            <Time>${pt.timestamp}</Time>\n")
-            sb.append("            <Position>\n")
-            sb.append("              <LatitudeDegrees>${pt.latitude}</LatitudeDegrees>\n")
-            sb.append("              <LongitudeDegrees>${pt.longitude}</LongitudeDegrees>\n")
-            sb.append("            </Position>\n")
+            if (pt.hasValidGpsCoordinate()) {
+                sb.append("            <Position>\n")
+                sb.append("              <LatitudeDegrees>${pt.latitude}</LatitudeDegrees>\n")
+                sb.append("              <LongitudeDegrees>${pt.longitude}</LongitudeDegrees>\n")
+                sb.append("            </Position>\n")
+            }
             
             pt.altitude?.let { sb.append("            <AltitudeMeters>$it</AltitudeMeters>\n") }
             
@@ -86,7 +85,7 @@ object TcxExporter {
 
             // ケイデンス (センサー値優先、なければ歩数差分計算)
             val cadenceVal = pt.cadence ?: run {
-                if (run.type == ActivityType.RUNNING || run.type == ActivityType.WALKING) {
+                if (WorkoutTypeRegistry.getDefinition(run.type).stepCadenceWindowSec > 0) {
                     val currentSteps = pt.steps ?: 0
                     val currentTime = pt.timestamp
                     prevTime?.let { pTime ->

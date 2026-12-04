@@ -18,7 +18,10 @@ import androidx.compose.ui.unit.dp
 import hag1987haaa.pebble.iron.KmpDependencies
 import hag1987haaa.pebble.iron.Res
 import hag1987haaa.pebble.iron.*
+import hag1987haaa.pebble.iron.domain.settings.BodyUnit
 import hag1987haaa.pebble.iron.domain.settings.LongPressMode
+import hag1987haaa.pebble.iron.domain.settings.TemperatureUnit
+import hag1987haaa.pebble.iron.domain.settings.WindSpeedUnit
 import hag1987haaa.pebble.iron.domain.model.BiologicalSex
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
@@ -37,11 +40,17 @@ import org.jetbrains.compose.resources.stringResource
 fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLicenses: () -> Unit, onShowSimulation: () -> Unit) {
     val userWeight by viewModel.userWeight.collectAsState()
     val isMetric by viewModel.isMetric.collectAsState()
+    val bodyUnit by viewModel.bodyUnit.collectAsState()
+    val temperatureUnit by viewModel.temperatureUnit.collectAsState()
+    val windSpeedUnit by viewModel.windSpeedUnit.collectAsState()
+    val isBodyMetric = bodyUnit == BodyUnit.METRIC
     val isPrivacyMapEnabled by viewModel.isPrivacyMapModeEnabled.collectAsState()
     val isAutoTcx by viewModel.isAutoExportTcxEnabled.collectAsState()
     val isAutoGpx by viewModel.isAutoExportGpxEnabled.collectAsState()
+    val isAutoFit by viewModel.isAutoExportFitEnabled.collectAsState()
     val tcxUri by viewModel.autoExportTcxUri.collectAsState()
     val gpxUri by viewModel.autoExportGpxUri.collectAsState()
+    val fitUri by viewModel.autoExportFitUri.collectAsState()
     var showCourseSheet by remember { mutableStateOf(false) }
     val hcMetrics by viewModel.healthMetrics.collectAsState()
     val userHeightCm by viewModel.userHeightCm.collectAsState()
@@ -70,19 +79,19 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
         SettingsSectionHeader(stringResource(Res.string.settings_section_profile))
         Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                val displayWeight = if (isMetric) userWeight else (userWeight * 2.20462f)
+                val displayWeight = if (isBodyMetric) userWeight else (userWeight * 2.20462f)
                 OutlinedTextField(
                     value = ( (displayWeight * 10).toInt() / 10.0 ).toString(),
-                    onValueChange = { it.toFloatOrNull()?.let { input -> viewModel.updateUserWeight(if (isMetric) input else (input / 2.20462f)) } },
+                    onValueChange = { it.toFloatOrNull()?.let { input -> viewModel.updateUserWeight(if (isBodyMetric) input else (input / 2.20462f)) } },
                     label = { Text(stringResource(Res.string.settings_label_weight)) },
                     supportingText = hcMetrics.weightKg?.let { kg ->
                         {
-                            val shown = (((if (isMetric) kg else kg * 2.20462f) * 10).roundToInt() / 10.0)
-                            Text(stringResource(Res.string.settings_hc_in_use, "$shown ${if (isMetric) "kg" else "lb"}"))
+                            val shown = (((if (isBodyMetric) kg else kg * 2.20462f) * 10).roundToInt() / 10.0)
+                            Text(stringResource(Res.string.settings_hc_in_use, "$shown ${if (isBodyMetric) "kg" else "lb"}"))
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    suffix = { Text(if (isMetric) "kg" else "lb") }
+                    suffix = { Text(if (isBodyMetric) "kg" else "lb") }
                 )
                 Spacer(Modifier.height(16.dp))
 
@@ -126,65 +135,230 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
                 }
                 Spacer(Modifier.height(16.dp))
 
-                // 任意の身体データ (カロリー推定の精度向上)。空欄 = 未設定
-                Text(stringResource(Res.string.settings_optional_title))
-                Text(
-                    stringResource(Res.string.settings_optional_desc),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
-                Spacer(Modifier.height(8.dp))
-                OptionalNumberField(
-                    value = userHeightCm,
-                    label = stringResource(Res.string.settings_label_height),
-                    description = stringResource(Res.string.settings_height_desc),
-                    healthConnectValue = hcMetrics.heightCm?.let { cm -> if (isMetric) "${cm.roundToInt()} cm" else "${(cm / 2.54).roundToInt()} in" },
-                    suffix = if (isMetric) "cm" else "in",
-                    validRange = 100f..250f,
-                    resetKey = isMetric,
-                    toDisplay = { cm -> if (isMetric) cm else cm / 2.54f },
-                    fromDisplay = { v -> if (isMetric) v else v * 2.54f },
-                    onValueChange = viewModel::updateUserHeight,
-                )
-                OptionalNumberField(
-                    value = userBodyFatPct,
-                    label = stringResource(Res.string.settings_label_body_fat),
-                    description = stringResource(Res.string.settings_body_fat_desc),
-                    healthConnectValue = hcMetrics.bodyFatPct?.let { "${(it * 10).roundToInt() / 10.0}%" },
-                    suffix = "%",
-                    validRange = 3f..60f,
-                    decimals = true,
-                    onValueChange = viewModel::updateUserBodyFat,
-                )
-                OptionalNumberField(
-                    value = userRestingHr?.toFloat(),
-                    label = stringResource(Res.string.settings_label_resting_hr),
-                    description = stringResource(Res.string.settings_resting_hr_desc),
-                    healthConnectValue = hcMetrics.restingHr?.let { bpm ->
-                        if (hcMetrics.restingHrEstimated) "$bpm bpm (${stringResource(Res.string.settings_hc_estimated)})" else "$bpm bpm"
-                    },
-                    suffix = "bpm",
-                    validRange = 30f..110f,
-                    onValueChange = { viewModel.updateUserRestingHr(it?.roundToInt()) },
-                )
-                OptionalNumberField(
-                    value = userBmr,
-                    label = stringResource(Res.string.settings_label_bmr),
-                    description = stringResource(Res.string.settings_bmr_desc),
-                    healthConnectValue = hcMetrics.bmrKcalPerDay?.let { "${it.roundToInt()} kcal" },
-                    suffix = "kcal",
-                    validRange = 800f..4500f,
-                    onValueChange = viewModel::updateUserBmr,
-                )
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val unitSystemLabel = if (isMetric) {
-                        "${stringResource(Res.string.settings_unit_title)} (Metric / km)"
-                    } else {
-                        "${stringResource(Res.string.settings_unit_title)} (Imperial / mile)"
+                // 任意の身体データ (カロリー推定の精度向上)。空欄 = 未設定（折りたたみ）
+                var isOptionalBodyExpanded by remember { mutableStateOf(false) }
+                // Fork: a Health Connect value counts as filled
+                val filledOptionalCount = listOf(
+                    userHeightCm ?: hcMetrics.heightCm, userBodyFatPct ?: hcMetrics.bodyFatPct,
+                    userRestingHr ?: hcMetrics.restingHr, userBmr ?: hcMetrics.bmrKcalPerDay,
+                ).count { it != null }
+                Surface(
+                    onClick = { isOptionalBodyExpanded = !isOptionalBodyExpanded },
+                    tonalElevation = 1.dp,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${stringResource(Res.string.settings_optional_title)} ($filledOptionalCount/4)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(Res.string.settings_optional_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Icon(
+                            imageVector = if (isOptionalBodyExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
-                    Text(unitSystemLabel, modifier = Modifier.weight(1f))
+                }
+                if (isOptionalBodyExpanded) {
+                    Spacer(Modifier.height(8.dp))
+                    OptionalNumberField(
+                        value = userHeightCm,
+                        label = stringResource(Res.string.settings_label_height),
+                        description = stringResource(Res.string.settings_height_desc),
+                        healthConnectValue = hcMetrics.heightCm?.let { cm -> if (isBodyMetric) "${cm.roundToInt()} cm" else "${(cm / 2.54).roundToInt()} in" },
+                        suffix = if (isBodyMetric) "cm" else "in",
+                        validRange = 100f..250f,
+                        resetKey = isBodyMetric,
+                        toDisplay = { cm -> if (isBodyMetric) cm else cm / 2.54f },
+                        fromDisplay = { v -> if (isBodyMetric) v else v * 2.54f },
+                        onValueChange = viewModel::updateUserHeight,
+                    )
+                    OptionalNumberField(
+                        value = userBodyFatPct,
+                        label = stringResource(Res.string.settings_label_body_fat),
+                        description = stringResource(Res.string.settings_body_fat_desc),
+                        healthConnectValue = hcMetrics.bodyFatPct?.let { "${(it * 10).roundToInt() / 10.0}%" },
+                        suffix = "%",
+                        validRange = 3f..60f,
+                        decimals = true,
+                        onValueChange = viewModel::updateUserBodyFat,
+                    )
+                    OptionalNumberField(
+                        value = userRestingHr?.toFloat(),
+                        label = stringResource(Res.string.settings_label_resting_hr),
+                        description = stringResource(Res.string.settings_resting_hr_desc),
+                        healthConnectValue = hcMetrics.restingHr?.let { bpm ->
+                            if (hcMetrics.restingHrEstimated) "$bpm bpm (${stringResource(Res.string.settings_hc_estimated)})" else "$bpm bpm"
+                        },
+                        suffix = "bpm",
+                        validRange = 30f..110f,
+                        onValueChange = { viewModel.updateUserRestingHr(it?.roundToInt()) },
+                    )
+                    OptionalNumberField(
+                        value = userBmr,
+                        label = stringResource(Res.string.settings_label_bmr),
+                        description = stringResource(Res.string.settings_bmr_desc),
+                        healthConnectValue = hcMetrics.bmrKcalPerDay?.let { "${it.roundToInt()} kcal" },
+                        suffix = "kcal",
+                        validRange = 800f..4500f,
+                        onValueChange = viewModel::updateUserBmr,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                val distSummary = if (isMetric) "km" else "mi"
+                val bodySummary = if (isBodyMetric) "kg" else "lb"
+                val tempSummary = if (temperatureUnit == TemperatureUnit.CELSIUS) "°C" else "°F"
+                val windSummary = when (windSpeedUnit) {
+                    WindSpeedUnit.MS -> "m/s"
+                    WindSpeedUnit.KMH -> "km/h"
+                    WindSpeedUnit.MPH -> "mph"
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(Res.string.settings_unit_title))
+                        Text(
+                            text = "$distSummary · $bodySummary · $tempSummary · $windSummary",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
                     Switch(checked = isMetric, onCheckedChange = { viewModel.updateMetric(it) })
+                }
+
+                Spacer(Modifier.height(8.dp))
+                var isUnitCustomExpanded by remember { mutableStateOf(false) }
+                Surface(
+                    onClick = { isUnitCustomExpanded = !isUnitCustomExpanded },
+                    tonalElevation = 1.dp,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(Res.string.settings_unit_custom_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(Res.string.settings_unit_custom_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Icon(
+                            imageVector = if (isUnitCustomExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                if (isUnitCustomExpanded) {
+                    Spacer(Modifier.height(10.dp))
+                    // 1. Distance / Speed / Altitude
+                    Text(
+                        text = stringResource(Res.string.settings_unit_distance_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = isMetric,
+                            onClick = { viewModel.updateDistanceMetric(true) },
+                            label = { Text("km / km/h / m") }
+                        )
+                        FilterChip(
+                            selected = !isMetric,
+                            onClick = { viewModel.updateDistanceMetric(false) },
+                            label = { Text("mi / mph / ft") }
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    // 2. Weight / Height
+                    Text(
+                        text = stringResource(Res.string.settings_unit_body_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = bodyUnit == BodyUnit.METRIC,
+                            onClick = { viewModel.updateBodyUnit(BodyUnit.METRIC) },
+                            label = { Text("kg / cm") }
+                        )
+                        FilterChip(
+                            selected = bodyUnit == BodyUnit.IMPERIAL,
+                            onClick = { viewModel.updateBodyUnit(BodyUnit.IMPERIAL) },
+                            label = { Text("lb / in") }
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    // 3. Temperature
+                    Text(
+                        text = stringResource(Res.string.settings_unit_temp_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = temperatureUnit == TemperatureUnit.CELSIUS,
+                            onClick = { viewModel.updateTemperatureUnit(TemperatureUnit.CELSIUS) },
+                            label = { Text("°C") }
+                        )
+                        FilterChip(
+                            selected = temperatureUnit == TemperatureUnit.FAHRENHEIT,
+                            onClick = { viewModel.updateTemperatureUnit(TemperatureUnit.FAHRENHEIT) },
+                            label = { Text("°F") }
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    // 4. Wind Speed
+                    Text(
+                        text = stringResource(Res.string.settings_unit_wind_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = windSpeedUnit == WindSpeedUnit.MS,
+                            onClick = { viewModel.updateWindSpeedUnit(WindSpeedUnit.MS) },
+                            label = { Text("m/s") }
+                        )
+                        FilterChip(
+                            selected = windSpeedUnit == WindSpeedUnit.KMH,
+                            onClick = { viewModel.updateWindSpeedUnit(WindSpeedUnit.KMH) },
+                            label = { Text("km/h") }
+                        )
+                        FilterChip(
+                            selected = windSpeedUnit == WindSpeedUnit.MPH,
+                            onClick = { viewModel.updateWindSpeedUnit(WindSpeedUnit.MPH) },
+                            label = { Text("mph") }
+                        )
+                    }
                 }
             }
         }
@@ -194,11 +368,15 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
         SettingsSectionHeader(stringResource(Res.string.settings_section_auto_export))
         Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
+                ExportToggleRow(stringResource(Res.string.settings_auto_export_fit), isAutoFit, fitUri, { viewModel.updateAutoExportFitEnabled(it) }, { actions.selectAutoExportFolder("fit") }, { actions.openAutoExportFolder("fit") })
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
                 ExportToggleRow(stringResource(Res.string.settings_auto_export_tcx), isAutoTcx, tcxUri, { viewModel.updateAutoExportTcxEnabled(it) }, { actions.selectAutoExportFolder("tcx") }, { actions.openAutoExportFolder("tcx") })
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
                 ExportToggleRow(stringResource(Res.string.settings_auto_export_gpx), isAutoGpx, gpxUri, { viewModel.updateAutoExportGpxEnabled(it) }, { actions.selectAutoExportFolder("gpx") }, { actions.openAutoExportFolder("gpx") })
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(text = stringResource(Res.string.settings_auto_export_strava_note), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(text = stringResource(Res.string.settings_auto_export_indoor_gpx_note), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
             }
         }
 
@@ -306,6 +484,78 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
                 Spacer(Modifier.height(16.dp))
                 Button(onClick = { actions.requestHealthPermissions() }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Favorite, null); Spacer(Modifier.width(8.dp)); Text(stringResource(Res.string.settings_hc_button_manage))
+                }
+                Spacer(Modifier.height(16.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+                        Icon(
+                            Icons.Default.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp).padding(top = 2.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                stringResource(Res.string.settings_hc_duplicate_warning_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                stringResource(Res.string.settings_hc_duplicate_warning_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), thickness = 0.5.dp)
+
+                Text(stringResource(Res.string.settings_backup_title), style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    stringResource(Res.string.settings_backup_desc),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Button(
+                        onClick = { actions.exportData() },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(Res.string.settings_backup_export_btn),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { actions.importData() },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(Res.string.settings_backup_import_btn),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

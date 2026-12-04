@@ -77,9 +77,19 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
 
     val activityMidTypes: StateFlow<Map<String, List<Int>>> = settings.activityMidTypesFlow
     val activityLowerTypes: StateFlow<Map<String, List<Int>>> = settings.activityLowerTypesFlow
+    val enabledActivityTypes: StateFlow<List<String>> = settings.enabledActivityTypesFlow
 
     private val _isMetric = MutableStateFlow(settings.isMetric)
     val isMetric: StateFlow<Boolean> = _isMetric.asStateFlow()
+
+    private val _bodyUnit = MutableStateFlow(settings.bodyUnit)
+    val bodyUnit: StateFlow<hag1987haaa.pebble.iron.domain.settings.BodyUnit> = _bodyUnit.asStateFlow()
+
+    private val _temperatureUnit = MutableStateFlow(settings.temperatureUnit)
+    val temperatureUnit: StateFlow<hag1987haaa.pebble.iron.domain.settings.TemperatureUnit> = _temperatureUnit.asStateFlow()
+
+    private val _windSpeedUnit = MutableStateFlow(settings.windSpeedUnit)
+    val windSpeedUnit: StateFlow<hag1987haaa.pebble.iron.domain.settings.WindSpeedUnit> = _windSpeedUnit.asStateFlow()
 
     private val _notifDistanceStep = MutableStateFlow(settings.notificationDistanceStep)
     val notifDistanceStep: StateFlow<Float> = _notifDistanceStep.asStateFlow()
@@ -95,6 +105,9 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     private val _isMapSwipePanEnabled = MutableStateFlow(settings.isMapSwipePanEnabled)
     val isMapSwipePanEnabled: StateFlow<Boolean> = _isMapSwipePanEnabled.asStateFlow()
 
+    private val _isMapHeadingUp = MutableStateFlow(settings.isMapHeadingUp)
+    val isMapHeadingUp: StateFlow<Boolean> = _isMapHeadingUp.asStateFlow()
+
     private val _isAutoShowMapOnReadyEnabled = MutableStateFlow(settings.isAutoShowMapOnReadyEnabled)
     val isAutoShowMapOnReadyEnabled: StateFlow<Boolean> = _isAutoShowMapOnReadyEnabled.asStateFlow()
 
@@ -107,6 +120,7 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     val autoShowMapAfterTimeNotificationSeconds: StateFlow<Int> = settings.autoShowMapAfterTimeNotificationSecondsFlow
 
     val isHrZoneNotificationEnabled: StateFlow<Boolean> = settings.isHrZoneNotificationEnabledFlow
+    val activityHrZoneEnabled: StateFlow<Map<String, Boolean>> = settings.activityHrZoneEnabledFlow
     val hrZoneOutDurationSeconds: StateFlow<Int> = settings.hrZoneOutDurationSecondsFlow
     val hrZoneRepeatIntervalSeconds: StateFlow<Int> = settings.hrZoneRepeatIntervalSecondsFlow
     val activityHrZoneMins: StateFlow<Map<String, Int>> = settings.activityHrZoneMinsFlow
@@ -130,11 +144,17 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     private val _isAutoExportGpxEnabled = MutableStateFlow(settings.isAutoExportGpxEnabled)
     val isAutoExportGpxEnabled: StateFlow<Boolean> = _isAutoExportGpxEnabled.asStateFlow()
 
+    private val _isAutoExportFitEnabled = MutableStateFlow(settings.isAutoExportFitEnabled)
+    val isAutoExportFitEnabled: StateFlow<Boolean> = _isAutoExportFitEnabled.asStateFlow()
+
     private val _autoExportTcxUri = MutableStateFlow(settings.autoExportTcxUri)
     val autoExportTcxUri: StateFlow<String?> = _autoExportTcxUri.asStateFlow()
 
     private val _autoExportGpxUri = MutableStateFlow(settings.autoExportGpxUri)
     val autoExportGpxUri: StateFlow<String?> = _autoExportGpxUri.asStateFlow()
+
+    private val _autoExportFitUri = MutableStateFlow(settings.autoExportFitUri)
+    val autoExportFitUri: StateFlow<String?> = _autoExportFitUri.asStateFlow()
 
     private val _hrSamplingInterval = MutableStateFlow(settings.hrSamplingInterval)
     val hrSamplingInterval: StateFlow<Int> = _hrSamplingInterval.asStateFlow()
@@ -345,9 +365,47 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
         settings.save()
     }
 
+    fun updateEnabledActivityTypes(types: List<ActivityType>) {
+        if (types.isEmpty()) return
+        settings.setOrderedEnabledActivityTypes(types)
+        hag1987haaa.pebble.iron.KmpDependencies.trackerEngine.syncActivitiesToWatch()
+    }
+
+    fun resetEnabledActivityTypes() {
+        settings.resetEnabledActivityTypes()
+        hag1987haaa.pebble.iron.KmpDependencies.trackerEngine.syncActivitiesToWatch()
+    }
+
     fun updateMetric(isMetric: Boolean) {
+        settings.applyUnitPreset(isMetric)
+        _isMetric.value = settings.isMetric
+        _bodyUnit.value = settings.bodyUnit
+        _temperatureUnit.value = settings.temperatureUnit
+        _windSpeedUnit.value = settings.windSpeedUnit
+        settings.save()
+    }
+
+    fun updateDistanceMetric(isMetric: Boolean) {
         settings.isMetric = isMetric
         _isMetric.value = isMetric
+        settings.save()
+    }
+
+    fun updateBodyUnit(unit: hag1987haaa.pebble.iron.domain.settings.BodyUnit) {
+        settings.bodyUnit = unit
+        _bodyUnit.value = unit
+        settings.save()
+    }
+
+    fun updateTemperatureUnit(unit: hag1987haaa.pebble.iron.domain.settings.TemperatureUnit) {
+        settings.temperatureUnit = unit
+        _temperatureUnit.value = unit
+        settings.save()
+    }
+
+    fun updateWindSpeedUnit(unit: hag1987haaa.pebble.iron.domain.settings.WindSpeedUnit) {
+        settings.windSpeedUnit = unit
+        _windSpeedUnit.value = unit
         settings.save()
     }
 
@@ -379,6 +437,10 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
         settings.isHrZoneNotificationEnabled = enabled
     }
 
+    fun updateActivityHrZoneEnabled(type: ActivityType, enabled: Boolean) {
+        settings.setHrZoneNotificationEnabled(type, enabled)
+    }
+
     fun updateHrZoneMinBpm(minBpm: Int) {
         updateActivityHrZoneMin(ActivityType.RUNNING, minBpm)
     }
@@ -406,6 +468,33 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     fun getHrZoneMin(type: ActivityType): Int = settings.getHrZoneMin(type)
     fun getHrZoneMax(type: ActivityType): Int = settings.getHrZoneMax(type)
 
+    fun copyWorkoutProfile(
+        source: ActivityType,
+        target: ActivityType,
+        copyMid: Boolean,
+        copyLower: Boolean,
+        copyHrZone: Boolean,
+        copyMapZoom: Boolean
+    ) {
+        if (source == target) return
+        if (copyMid) {
+            settings.setMidTypes(target, settings.getMidTypes(source))
+            _enabledMidTypes.value = settings.enabledMidTypes
+        }
+        if (copyLower) {
+            settings.setLowerTypes(target, settings.getLowerTypes(source))
+            _enabledLowerTypes.value = settings.enabledLowerTypes
+        }
+        if (copyHrZone) {
+            settings.setHrZoneNotificationEnabled(target, settings.isHrZoneNotificationEnabled(source))
+            settings.setHrZoneRange(target, settings.getHrZoneMin(source), settings.getHrZoneMax(source))
+        }
+        if (copyMapZoom) {
+            settings.setMapZoomForActivity(target, settings.getMapZoomForActivity(source))
+        }
+        settings.save()
+    }
+
     fun updateAutoExportTcxEnabled(enabled: Boolean) {
         settings.isAutoExportTcxEnabled = enabled
         _isAutoExportTcxEnabled.value = enabled
@@ -415,6 +504,12 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     fun updateAutoExportGpxEnabled(enabled: Boolean) {
         settings.isAutoExportGpxEnabled = enabled
         _isAutoExportGpxEnabled.value = enabled
+        settings.save()
+    }
+
+    fun updateAutoExportFitEnabled(enabled: Boolean) {
+        settings.isAutoExportFitEnabled = enabled
+        _isAutoExportFitEnabled.value = enabled
         settings.save()
     }
 
@@ -599,6 +694,12 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
         settings.save()
     }
 
+    fun updateMapHeadingUp(enabled: Boolean) {
+        settings.isMapHeadingUp = enabled
+        _isMapHeadingUp.value = enabled
+        settings.save()
+    }
+
     fun updateAutoShowMapOnReadyEnabled(enabled: Boolean) {
         settings.isAutoShowMapOnReadyEnabled = enabled
         _isAutoShowMapOnReadyEnabled.value = enabled
@@ -636,5 +737,6 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     fun refreshUris() {
         _autoExportTcxUri.value = settings.autoExportTcxUri
         _autoExportGpxUri.value = settings.autoExportGpxUri
+        _autoExportFitUri.value = settings.autoExportFitUri
     }
 }

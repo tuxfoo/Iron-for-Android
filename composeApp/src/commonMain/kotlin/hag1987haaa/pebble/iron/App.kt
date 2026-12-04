@@ -260,7 +260,7 @@ fun RunScreen(actions: AppActions) {
     }
     val currentLoc = stats.currentLocation
     val trackedPoints = remember(stats.route, currentLoc) {
-        if (stats.route.isNotEmpty()) {
+        if (stats.route.any { it.latitude != 0.0 || it.longitude != 0.0 }) {
             stats.route
         } else {
             currentLoc?.let { listOf(it) } ?: emptyList()
@@ -347,9 +347,14 @@ fun RunScreen(actions: AppActions) {
                 ) {
                     if (status != RunStatus.IDLE) {
                         val gpsStatusColor = if (stats.hasGpsFix) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        val usesGps = hag1987haaa.pebble.iron.domain.model.WorkoutTypeRegistry.getDefinition(stats.activityType).usesGps
                         Text(
-                            text = if (stats.hasGpsFix) "GPS FIXED" else "SEARCHING GPS...", 
-                            color = gpsStatusColor, 
+                            text = when {
+                                !usesGps -> "INDOOR (GPS OFF)"
+                                stats.hasGpsFix -> "GPS FIXED"
+                                else -> "SEARCHING GPS..."
+                            },
+                            color = if (!usesGps) MaterialTheme.colorScheme.secondary else gpsStatusColor,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium
                         )
@@ -359,6 +364,13 @@ fun RunScreen(actions: AppActions) {
 
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    val enabledActivityTypeNames by KmpDependencies.appSettings.enabledActivityTypesFlow.collectAsState()
+                    val orderedActivityTypes = remember(enabledActivityTypeNames) {
+                        enabledActivityTypeNames.mapNotNull { name ->
+                            ActivityType.entries.find { it.name == name }
+                        }.ifEmpty { ActivityType.entries }
+                    }
+
                     if (status == RunStatus.IDLE) {
                         Box {
                             OutlinedButton(onClick = { expanded = true }) {
@@ -366,7 +378,7 @@ fun RunScreen(actions: AppActions) {
                                 Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                             }
                             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                ActivityType.entries.forEach { type ->
+                                orderedActivityTypes.forEach { type ->
                                     DropdownMenuItem(
                                         text = { Text(type.getDisplayName()) },
                                         onClick = {
@@ -397,7 +409,10 @@ fun RunScreen(actions: AppActions) {
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(text = stats.formattedPace, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                            Text(text = if (stats.activityType == ActivityType.CYCLING) "SPEED" else "PACE", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = if (hag1987haaa.pebble.iron.domain.model.WorkoutTypeRegistry.getDefinition(stats.activityType).preferSpeedOverPace) "SPEED" else "PACE",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
@@ -450,8 +465,14 @@ fun RunScreen(actions: AppActions) {
 
                     Spacer(modifier = Modifier.weight(1f))
                     
+                    val isOutdoorActivity = hag1987haaa.pebble.iron.domain.model.WorkoutTypeRegistry.getDefinition(stats.activityType).usesGps
                     when (status) {
-                        RunStatus.IDLE -> Button(onClick = { actions.prepareTracking() }, modifier = Modifier.fillMaxWidth().height(64.dp)) { Text("PREPARE") }
+                        RunStatus.IDLE -> Button(
+                            onClick = { actions.prepareTracking() },
+                            modifier = Modifier.fillMaxWidth().height(64.dp)
+                        ) {
+                            Text(if (isOutdoorActivity) "PREPARE" else "PREPARE (INDOOR)")
+                        }
                         RunStatus.PREPARING, RunStatus.READY -> {
                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth().height(64.dp)) {
                                Button(onClick = { actions.discardTracking() }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), modifier = Modifier.weight(0.4f).fillMaxHeight()) { Text("CANCEL") }

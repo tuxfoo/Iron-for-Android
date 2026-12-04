@@ -69,9 +69,19 @@
     <string name="activity_kayaking">カヤック</string>
     <string name="activity_rowing">ボート</string>
     <string name="activity_other">その他</string>
+    <string name="activity_trail_running">トレイルラン</string>
+    <string name="activity_mtb">マウンテンバイク</string>
+    <string name="activity_skiing">スキー</string>
+    <string name="activity_snowboarding">スノーボード</string>
+    <string name="activity_sup">SUP</string>
+    <string name="activity_inline_skating">インラインスケート</string>
+    <string name="activity_treadmill">トレッドミル</string>
+    <string name="activity_indoor_cycling">インドアバイク</string>
+    <string name="activity_strength_training">筋トレ</string>
 
-    <string name="settings_tab_phone">スマホ設定</string>
-    <string name="settings_tab_watch">ウォッチ設定</string>
+    <string name="settings_tab_phone">スマホ</string>
+    <string name="settings_tab_workout">ワークアウト</string>
+    <string name="settings_tab_watch">ウォッチ</string>
     <string name="settings_tab_sensors">センサー</string>
     <string name="settings_section_sensor_priority">記録データの優先順位</string>
     <string name="settings_label_ble_hr_priority">Pebble内蔵より外部BLE心拍計を優先</string>
@@ -86,7 +96,7 @@
     <string name="settings_label_weight">体重 (kg)</string>
     <string name="settings_label_weight_desc">ワークアウト中の消費カロリー計算に使用されます</string>
     <string name="settings_optional_title">任意の身体データ</string>
-    <string name="settings_optional_desc">カロリー推定がより正確になります。不明な場合は空欄のままにしてください。</string>
+    <string name="settings_optional_desc">カロリー推定の精度が上がります。入力されていない項目は一般的な標準値を使って自動で計算されます。</string>
     <string name="settings_label_height">身長</string>
     <string name="settings_height_desc">基礎代謝・体脂肪率が未設定の場合、安静時消費エネルギーの推定に使用します</string>
     <string name="settings_label_body_fat">体脂肪率</string>
@@ -129,6 +139,8 @@
     <string name="settings_hc_title">Health Connect 連携の設定</string>
     <string name="settings_hc_desc">ワークアウト記録（距離、ルート、心拍数、歩数、カロリー）を他の健康管理アプリと同期します。同期する項目は、次の画面のシステム設定で個別に選択できます。</string>
     <string name="settings_hc_button_manage">権限を管理・設定する</string>
+    <string name="settings_hc_duplicate_warning_title">歩数の重複を防ぐには</string>
+    <string name="settings_hc_duplicate_warning_desc">Pebble公式アプリやGravel、Rebble等で日常の歩数を同期している場合、Ironからも歩数を書き込むと二重にカウントされてしまいます。\n重複を防ぎたい場合は、上記のHealth Connect設定で「歩数」の書き込み権限のチェックを外すことをおすすめします。\n（※チェックを外しても、TCX/GPXエクスポートファイルには歩数データが保持されます）</string>
     <string name="settings_hc_rationale_title">Health Connect 連携</string>
     <string name="settings_hc_rationale_text">ワークアウト記録（心拍数、距離、ルート、歩数、カロリー）を Health Connect と同期するために、次の画面で権限の許可が必要です。\n\nこれにより、他の健康管理アプリでも Iron のデータを確認できるようになります。</string>
     <string name="settings_hc_button_settings">設定へ</string>
@@ -280,8 +292,8 @@
     <string name="detail_sync_hc_success">Health Connect に同期しました！</string>
     <string name="detail_sync_hc_already">すでに Health Connect に同期済みです</string>
     <string name="settings_unit_title">単位系</string>
-    <string name="settings_unit_metric">メートル法 (km, kg)</string>
-    <string name="settings_unit_imperial">ヤード・ポンド法 (mile, lb)</string>
+    <string name="settings_unit_metric">メートル法 (km, kg, °C, m/s)</string>
+    <string name="settings_unit_imperial">ヤード・ポンド法 (mi, lb, °F, mph)</string>
     <string name="settings_section_mid_data">中段の表示項目</string>
     <string name="settings_mid_data_desc">ACTIVE（計測中）に表示する項目を設定します。Pebble側でSELECTボタンを押すと、この順番で切り替わります。</string>
     <string name="settings_reset_to_default">初期値に戻す</string>
@@ -381,6 +393,8 @@
     <string name="settings_map_auto_close_off">オフ (手動終了のみ)</string>
     <string name="settings_map_swipe_pan_title">マップ表示中のスワイプ操作</string>
     <string name="settings_map_swipe_pan_desc">ON: 地図スクロール（パン） / OFF: マップ表示中も音楽操作（曲送り・音量）を維持</string>
+    <string name="settings_map_heading_up_title">マップの向き（進行方向上）</string>
+    <string name="settings_map_heading_up_desc">ON: 進行方向を上（ヘディングアップ） / OFF: 北を上（ノースアップ）</string>
     <!-- Map Colors -->
     <string name="settings_map_colors_header">マップ描画色設定</string>
     <string name="settings_map_route_color_title">走行実績ルートの色</string>
@@ -409,4 +423,69 @@
     <string name="settings_gpx_course_title">GPX計画コース管理</string>
     <string name="settings_gpx_course_desc">GPXファイルのインポート、予定ルートの表示・非表示、ウォッチへの転送などを管理します</string>
     <string name="settings_gpx_course_btn">コース管理を開く</string>
+    <!-- Workout Profile Settings -->
+    <string name="settings_section_workout_profile">ワークアウト別設定</string>
+    <string name="settings_workout_profile_desc">ワークアウト種別ごとの心拍ゾーン通知・マップ拡大率・ウォッチ表示項目を設定します。</string>
+    <string name="settings_workout_profile_editing">編集中の種別</string>
+    <string name="settings_section_common">共通設定</string>
+    <string name="settings_profile_map_zoom_title">マップ初期拡大率</string>
+    <string name="settings_notif_hr_zone_common_title">心拍ゾーン通知（共通設定）</string>
+    <string name="settings_notif_hr_zone_common_desc">全ワークアウト種別で共通の判定・再通知タイミングです。有効/無効や目標BPM範囲は上部のワークアウト別設定で行います。</string>
+    <string name="settings_profile_copy_button">他の種別から設定をコピー</string>
+    <string name="settings_profile_copy_title">%1$s へ設定をコピー</string>
+    <string name="settings_profile_copy_source_label">コピー元の種別</string>
+    <string name="settings_profile_copy_items_label">コピーする項目</string>
+    <string name="settings_profile_copy_confirm">コピーする</string>
+    <string name="settings_workout_order_title">表示する種別と並び順</string>
+    <string name="settings_workout_order_desc">Pebbleウォッチとホーム画面に表示するワークアウト種別と順番を設定します（長押しドラッグまたは矢印で並び替え）。</string>
+    <string name="settings_workout_order_reset_title">種別リストを初期値に戻しますか？</string>
+    <string name="settings_workout_order_reset_desc">すべてのワークアウト種別が標準の並び順で有効になります。</string>
+    <string name="settings_workout_hidden_label">非表示</string>
+    <string name="settings_profile_gps_title">GPS トラッキング</string>
+    <string name="settings_profile_gps_on">ON（屋外）</string>
+    <string name="settings_profile_gps_off">OFF（屋内）</string>
+    <string name="settings_profile_gps_off_desc">屋内種目のため、GPS計測およびマップ自動起動はオフになります。</string>
+
+    <!-- Weather & Notes on Detail Screen -->
+    <string name="detail_weather_notes_title">天気・メモ</string>
+    <string name="detail_weather_notes_empty">天気・気温・風・メモを記録する</string>
+    <string name="detail_weather_condition_label">天気</string>
+    <string name="detail_weather_sunny">晴れ</string>
+    <string name="detail_weather_cloudy">くもり</string>
+    <string name="detail_weather_rainy">雨</string>
+    <string name="detail_weather_snowy">雪</string>
+    <string name="detail_weather_temp_label">気温</string>
+    <string name="detail_weather_wind_label">風速</string>
+    <string name="detail_wind_calm">弱い</string>
+    <string name="detail_wind_moderate">普通</string>
+    <string name="detail_wind_strong">強い</string>
+    <string name="detail_notes_label">メモ</string>
+    <string name="detail_notes_placeholder">気分や体調、コース状況などを記録…</string>
+    <string name="detail_edit">編集</string>
+    <string name="detail_cancel">キャンセル</string>
+
+    <!-- Backup & Restore -->
+    <string name="settings_backup_title">バックアップと復元</string>
+    <string name="settings_backup_desc">すべてのワークアウト履歴（天気・メモ含む）とアプリ設定を1つのJSONファイルに書き出し、機種変更時などに復元できます。</string>
+    <string name="settings_backup_export_btn">エクスポート</string>
+    <string name="settings_backup_import_btn">インポート</string>
+
+    <!-- Indoor GPX export notes -->
+    <string name="export_dialog_gpx_indoor_note">GPSルートがない屋内ワークアウトのためGPX出力は利用できません。心拍・カロリー・時間等はFITまたはTCX形式で出力できます。</string>
+    <string name="settings_auto_export_fit">FIT 自動エクスポート (Beta)</string>
+    <string name="settings_auto_export_indoor_gpx_note">※GPSデータがない屋内ワークアウトでは、GPXの自動出力は自動的にスキップされます（FIT・TCXは屋内・屋外ともに出力されます）。</string>
+
+    <!-- Climbing & Bouldering + FIT Beta -->
+    <string name="activity_climbing">クライミング</string>
+    <string name="activity_bouldering">ボルダリング</string>
+    <string name="export_dialog_fit_button">FIT (Beta)</string>
+    <string name="export_dialog_fit_desc">FIT（ベータ版）: 全18種目の正確な種別ID・心拍・ケイデンス・パワー・屋内種目に対応したバイナリ形式です。</string>
+
+    <!-- Per-category unit customization -->
+    <string name="settings_unit_custom_title">単位を個別にカスタマイズ</string>
+    <string name="settings_unit_custom_desc">距離・体重・気温・風速の単位をそれぞれ自由に組み合わせられます。</string>
+    <string name="settings_unit_distance_label">距離・速度・高度</string>
+    <string name="settings_unit_body_label">体重・身長</string>
+    <string name="settings_unit_temp_label">気温</string>
+    <string name="settings_unit_wind_label">風速</string>
 </resources>

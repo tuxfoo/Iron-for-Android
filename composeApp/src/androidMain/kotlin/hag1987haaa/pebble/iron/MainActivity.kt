@@ -29,6 +29,8 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import hag1987haaa.pebble.iron.assistant.AssistantActionHandler
+import hag1987haaa.pebble.iron.domain.backup.IronBackupCodec
+import hag1987haaa.pebble.iron.domain.backup.applySettingsBackup
 import hag1987haaa.pebble.iron.health.HealthSyncResult
 import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.model.RunActivity
@@ -138,11 +140,30 @@ class MainActivity : ComponentActivity() {
                 try {
                     val content = contentResolver.openInputStream(it)?.bufferedReader()?.use { br -> br.readText() }
                     if (content != null) {
-                        val runs = Json.decodeFromString<List<RunActivity>>(content)
-                        KmpDependencies.runRepository.importRuns(runs)
-                        Toast.makeText(this@MainActivity, getString(R.string.imported_success, runs.size), Toast.LENGTH_SHORT).show()
+                        val bundle = hag1987haaa.pebble.iron.domain.backup.IronBackupCodec.decode(content)
+                        val result = KmpDependencies.runRepository.importRuns(bundle.runs)
+                        val backupSettings = bundle.settings
+                        val restoredSettings = backupSettings != null
+                        if (backupSettings != null) {
+                            KmpDependencies.appSettings.applySettingsBackup(backupSettings)
+                            try {
+                                KmpDependencies.trackerEngine.syncActivitiesToWatch()
+                            } catch (_: Exception) {}
+                        }
+                        val message = when {
+                            restoredSettings && result.skippedCount > 0 ->
+                                getString(R.string.imported_success_with_settings_skipped, result.importedCount, result.skippedCount)
+                            restoredSettings ->
+                                getString(R.string.imported_success_with_settings, result.importedCount)
+                            result.skippedCount > 0 ->
+                                getString(R.string.imported_success_skipped, result.importedCount, result.skippedCount)
+                            else ->
+                                getString(R.string.imported_success, result.importedCount)
+                        }
+                        Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    Log.e("MainActivity", "Import failed", e)
                     Toast.makeText(this@MainActivity, getString(R.string.import_failed), Toast.LENGTH_SHORT).show()
                 }
             }
@@ -167,6 +188,17 @@ class MainActivity : ComponentActivity() {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
             KmpDependencies.appSettings.autoExportGpxUri = it.toString()
+            KmpDependencies.appSettings.save()
+        }
+    }
+
+    private val fitFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let {
+            contentResolver.takePersistableUriPermission(
+                it,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+            KmpDependencies.appSettings.autoExportFitUri = it.toString()
             KmpDependencies.appSettings.save()
         }
     }
@@ -297,7 +329,9 @@ class MainActivity : ComponentActivity() {
                 when (sdkStatus) {
                     HealthConnectClient.SDK_AVAILABLE -> {
                         lifecycleScope.launch {
-                            if (manager.hasAllPermissions()) {
+                            // セッション権限が付与済みであれば、すでに連携済みと判断してOSのHealth Connect設定画面へ遷移
+                            // （歩数などを意図的にオフにしているユーザーに対しても毎回再リクエストダイアログが出るのを防ぐ）
+                            if (manager.hasSessionPermission()) {
                                 openHealthConnectSettings()
                             } else {
                                 try {
@@ -340,21 +374,23 @@ class MainActivity : ComponentActivity() {
             override fun shareRunData(run: RunActivity, format: String) {
                 lifecycleScope.launch {
                     try {
-                        val content = if (format == "tcx") {
-                            hag1987haaa.pebble.iron.util.TcxExporter.export(run)
-                        } else {
-                            hag1987haaa.pebble.iron.util.GpxExporter.export(run)
-                        }
-
                         val localTime = run.startTime.toLocalDateTime(TimeZone.currentSystemDefault())
                         val dateStr = "${localTime.year}${localTime.monthNumber.toString().padStart(2, '0')}${localTime.dayOfMonth.toString().padStart(2, '0')}"
                         val timeStr = "${localTime.hour.toString().padStart(2, '0')}${localTime.minute.toString().padStart(2, '0')}${localTime.second.toString().padStart(2, '0')}"
                         val rawName = run.name ?: run.type.name
-                        val extension = if (format == "tcx") "tcx" else "gpx"
+                        val extension = when (format) {
+                            "tcx" -> "tcx"
+                            "fit" -> "fit"
+                            else -> "gpx"
+                        }
                         val fileName = "${rawName.replace(" ", "_")}_${dateStr}_${timeStr}.$extension"
                         
                         val cacheFile = File(cacheDir, fileName)
-                        cacheFile.writeText(content)
+                        when (format) {
+                            "fit" -> cacheFile.writeBytes(hag1987haaa.pebble.iron.util.FitExporter.export(run))
+                            "tcx" -> cacheFile.writeText(hag1987haaa.pebble.iron.util.TcxExporter.export(run))
+                            else -> cacheFile.writeText(hag1987haaa.pebble.iron.util.GpxExporter.export(run))
+                        }
                         
                         val uri = FileProvider.getUriForFile(
                             this@MainActivity,
@@ -362,7 +398,11 @@ class MainActivity : ComponentActivity() {
                             cacheFile
                         )
                         
-                        val mimeType = if (format == "tcx") "application/vnd.garmin.tcx+xml" else "application/gpx+xml"
+                        val mimeType = when (format) {
+                            "tcx" -> "application/vnd.garmin.tcx+xml"
+                            "fit" -> "application/octet-stream"
+                            else -> "application/gpx+xml"
+                        }
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = mimeType
                             putExtra(Intent.EXTRA_STREAM, uri)
@@ -379,7 +419,10 @@ class MainActivity : ComponentActivity() {
                 lifecycleScope.launch {
                     try {
                         val allRuns = KmpDependencies.runRepository.getAllRunsWithDetails()
-                        val jsonContent = Json.encodeToString(allRuns)
+                        val jsonContent = hag1987haaa.pebble.iron.domain.backup.IronBackupCodec.encode(
+                            runs = allRuns,
+                            settings = KmpDependencies.appSettings,
+                        )
                         val fileName = "iron_backup_${System.currentTimeMillis()}.json"
                         val cacheFile = File(cacheDir, fileName)
                         cacheFile.writeText(jsonContent)
@@ -396,14 +439,15 @@ class MainActivity : ComponentActivity() {
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         startActivity(Intent.createChooser(intent, getString(R.string.history_export_chooser_title)))
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        Log.e("MainActivity", "Export failed", e)
                         Toast.makeText(this@MainActivity, getString(R.string.file_export_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
 
             override fun importData() {
-                importLauncher.launch("application/json")
+                importLauncher.launch("*/*")
             }
 
             override fun requestOverlayPermission() {
@@ -417,15 +461,19 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun selectAutoExportFolder(format: String) {
-                if (format == "tcx") {
-                    tcxFolderLauncher.launch(null)
-                } else if (format == "gpx") {
-                    gpxFolderLauncher.launch(null)
+                when (format) {
+                    "tcx" -> tcxFolderLauncher.launch(null)
+                    "gpx" -> gpxFolderLauncher.launch(null)
+                    "fit" -> fitFolderLauncher.launch(null)
                 }
             }
 
             override fun openAutoExportFolder(format: String) {
-                val uriString = if (format == "tcx") KmpDependencies.appSettings.autoExportTcxUri else KmpDependencies.appSettings.autoExportGpxUri
+                val uriString = when (format) {
+                    "tcx" -> KmpDependencies.appSettings.autoExportTcxUri
+                    "fit" -> KmpDependencies.appSettings.autoExportFitUri
+                    else -> KmpDependencies.appSettings.autoExportGpxUri
+                }
                 uriString?.let {
                     try {
                         val uri = Uri.parse(it)

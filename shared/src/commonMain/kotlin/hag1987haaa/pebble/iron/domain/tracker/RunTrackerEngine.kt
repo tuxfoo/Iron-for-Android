@@ -9,11 +9,13 @@ import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.model.CalorieProfile
 import hag1987haaa.pebble.iron.domain.model.LocationPoint
 import hag1987haaa.pebble.iron.domain.model.RunActivity
+import hag1987haaa.pebble.iron.domain.model.WorkoutTypeRegistry
 import hag1987haaa.pebble.iron.domain.repository.RunRepository
 import hag1987haaa.pebble.iron.domain.settings.AppSettings
 import hag1987haaa.pebble.iron.domain.ble.BleHeartRateManager
 import hag1987haaa.pebble.iron.domain.ble.BleCscManager
 import hag1987haaa.pebble.iron.domain.ble.BlePowerManager
+import hag1987haaa.pebble.iron.domain.weather.WeatherFetcher
 import hag1987haaa.pebble.iron.util.LocationUtils
 import hag1987haaa.pebble.iron.util.HealthUtils
 import kotlinx.datetime.TimeZone
@@ -45,7 +47,11 @@ data class RunStatistics(
     val hrSource: String = "PEBBLE",
     val isBleHrActive: Boolean = false,
     val latestBleHeartRate: Int? = null,
-    val latestPebbleHeartRate: Int? = null
+    val latestPebbleHeartRate: Int? = null,
+    val weatherCondition: String? = null,
+    val temperatureC: Double? = null,
+    val windSpeedMs: Double? = null,
+    val notes: String? = null,
 ) {
     val avgCadence: Double? get() = if (cadences.isNotEmpty()) cadences.average() else null
     val maxCadence: Int? get() = cadences.maxOrNull()
@@ -113,6 +119,7 @@ class RunTrackerEngine(
     private val bleHrManager: BleHeartRateManager? = null,
     private val bleCscManager: BleCscManager? = null,
     private val blePowerManager: BlePowerManager? = null,
+    private val weatherFetcher: WeatherFetcher? = null,
     private val scope: CoroutineScope
 ) {
     private val _statistics = MutableStateFlow(RunStatistics(
@@ -129,7 +136,6 @@ class RunTrackerEngine(
     private val elevationFilter = WorkoutElevationFilter()
     private val locationSmoother = AccuracyAwareLocationSmoother()
     private val rawLocationWindow = mutableListOf<LocationPoint>()
-    private val fullRoute = mutableListOf<LocationPoint>() 
     private val windowSize = 3
 
     private var trackingJob: Job? = null
@@ -140,12 +146,8 @@ class RunTrackerEngine(
 
     private var lastIncomingSteps: Int = -1
     private var totalAccumulatedSteps: Int = 0
-    private var lastNotifiedDistanceKm: Int = 0
-    private var lastNotifiedTimeCount: Int = 0
-
-    // 設定変更を検知するための記憶用
-    private var lastTimeStep: Int = -1
-    private var lastDistStep: Float = -1.0f
+    private var lastAppliedPebbleStepTs: Long = -1L
+    private var workoutEndTime: Instant? = null
 
     private var autoConnectJob: Job? = null
 
@@ -156,12 +158,8 @@ class RunTrackerEngine(
     private var lastPebbleHrTimestamp: Long = 0L // Pebbleの心拍データが最後に届いた時刻
     private var lastBpmValue: Int? = null // 表示に使用している直近の有効な心拍数
 
-    // 心拍ゾーン通知管理用
-    private enum class HrZoneState { INITIAL, IN_ZONE, TOO_HIGH, TOO_LOW }
-    private var hrZoneState: HrZoneState = HrZoneState.INITIAL
-    private var secondsInTargetZone: Int = 0
-    private var secondsTooHigh: Int = 0
-    private var secondsTooLow: Int = 0
+    // ワークアウト中通知判定（時間・距離・心拍ゾーン）
+    private val notificationEvaluator = WorkoutNotificationEvaluator()
 
     init {
         // 心拍センサー連携
@@ -365,7 +363,27 @@ class RunTrackerEngine(
     }
 
     fun setActivityType(type: ActivityType) {
-        _statistics.update { it.copy(activityType = type) }
+        val currentStatus = _statistics.value.status
+        val usesGps = WorkoutTypeRegistry.getDefinition(type).usesGps
+
+        if (currentStatus == RunStatus.PREPARING || currentStatus == RunStatus.READY) {
+            if (!usesGps) {
+                trackingJob?.cancel(); trackingJob = null
+                locationTracker.stopTracking()
+                _statistics.update { it.copy(activityType = type, status = RunStatus.READY, hasGpsFix = false) }
+                RunState.setStatus(RunStatus.READY)
+            } else {
+                val nextStatus = if (_statistics.value.hasGpsFix) RunStatus.READY else RunStatus.PREPARING
+                _statistics.update { it.copy(activityType = type, status = nextStatus) }
+                RunState.setStatus(nextStatus)
+                if (trackingJob == null) {
+                    trackingJob = locationTracker.startTracking().onEach { handleNewLocation(it) }.launchIn(scope)
+                }
+            }
+        } else {
+            _statistics.update { it.copy(activityType = type) }
+        }
+
         appSettings?.let { it.lastActivityType = type.name; it.save() }
         val newStats = _statistics.value
         RunState.updateStats(newStats)
@@ -375,39 +393,53 @@ class RunTrackerEngine(
 
     fun launchWatchApp() { pebbleMessenger?.launchWatchApp() }
 
+    fun syncActivitiesToWatch() {
+        val orderedDefs = (appSettings?.getOrderedEnabledActivityTypes() ?: ActivityType.entries).map {
+            WorkoutTypeRegistry.getDefinition(it)
+        }
+        pebbleMessenger?.sendActivitiesData(WorkoutTypeRegistry.toPebbleProtocolString(orderedDefs))
+    }
+
     fun prepare() {
         clearWorkoutData()
 
         if (trackingJob != null) return
         startSmartAutoConnect()
 
-        _statistics.update { it.copy(status = RunStatus.PREPARING) }
+        val usesGps = WorkoutTypeRegistry.getDefinition(_statistics.value.activityType).usesGps
+        val initialStatus = if (usesGps) RunStatus.PREPARING else RunStatus.READY
+
+        _statistics.update { it.copy(status = initialStatus) }
         RunState.updateStats(_statistics.value)
-        RunState.setStatus(RunStatus.PREPARING)
+        RunState.setStatus(initialStatus)
         resetTimeoutTimer()
 
         pebbleMessenger?.launchWatchApp()
         pebbleMessenger?.requestWatchInfo()
-        pebbleMessenger?.sendState(RunStatus.PREPARING, _statistics.value)
+        pebbleMessenger?.sendState(initialStatus, _statistics.value)
         pebbleMessenger?.sendGraphData(_statistics.value)
 
-        scope.launch {
-            try {
-                val lastLoc = locationTracker.getLastKnownLocation()
-                if (lastLoc != null && !_statistics.value.hasGpsFix) {
-                    _statistics.update { it.copy(currentLocation = lastLoc) }
-                    RunState.updateStats(_statistics.value)
-                }
-            } catch (_: Exception) {}
-        }
+        if (usesGps) {
+            scope.launch {
+                try {
+                    val lastLoc = locationTracker.getLastKnownLocation()
+                    if (lastLoc != null && !_statistics.value.hasGpsFix) {
+                        _statistics.update { it.copy(currentLocation = lastLoc) }
+                        RunState.updateStats(_statistics.value)
+                    }
+                } catch (_: Exception) {}
+            }
 
-        trackingJob = locationTracker.startTracking().onEach { handleNewLocation(it) }.launchIn(scope)
+            trackingJob = locationTracker.startTracking().onEach { handleNewLocation(it) }.launchIn(scope)
+        }
     }
 
     private fun clearWorkoutData() {
         timeoutJob?.cancel(); timeoutJob = null
         trackingJob?.cancel(); trackingJob = null
         timerJob?.cancel(); timerJob = null
+        weatherFetchJob?.cancel(); weatherFetchJob = null
+        hasAttemptedWeatherFetch = false
         locationTracker.stopTracking()
 
         _statistics.update { current ->
@@ -417,17 +449,15 @@ class RunTrackerEngine(
 
         lastAcceptedRawLocation = null; lastDistanceLocation = null
         elevationFilter.reset()
-        rawLocationWindow.clear(); fullRoute.clear()
+        rawLocationWindow.clear()
         pebbleMessenger?.clearMapCache()
 
         isStartPending = false
         isResumePending = false
-        lastIncomingSteps = -1; totalAccumulatedSteps = 0
-        lastNotifiedDistanceKm = 0; lastNotifiedTimeCount = 0
-        lastTimeStep = -1; lastDistStep = -1.0f
+        lastIncomingSteps = -1; totalAccumulatedSteps = 0; lastAppliedPebbleStepTs = -1L; workoutEndTime = null
         lastHrTimestamp = 0L; lastBpmValue = null
         lastBleValueChangeTimestamp = 0L; lastBleBpm = null; lastPebbleHrTimestamp = 0L
-        resetHrZoneState()
+        notificationEvaluator.reset()
 
         bleHrManager?.close()
         bleCscManager?.close()
@@ -435,9 +465,13 @@ class RunTrackerEngine(
     }
 
     fun start() {
-        if (!_statistics.value.hasGpsFix) { isStartPending = true; pebbleMessenger?.sendState(RunStatus.PREPARING, _statistics.value); return }
+        val usesGps = WorkoutTypeRegistry.getDefinition(_statistics.value.activityType).usesGps
+        if (usesGps && !_statistics.value.hasGpsFix) { isStartPending = true; pebbleMessenger?.sendState(RunStatus.PREPARING, _statistics.value); return }
         isStartPending = false
         isResumePending = false; timeoutJob?.cancel()
+        lastAppliedPebbleStepTs = -1L
+        totalAccumulatedSteps = 0
+        workoutEndTime = null
 
         _statistics.update { it.copy(startTime = Clock.System.now(), status = RunStatus.ACTIVE) }
         RunState.updateStats(_statistics.value)
@@ -445,6 +479,7 @@ class RunTrackerEngine(
         RunState.setStatus(RunStatus.ACTIVE)
         pebbleMessenger?.sendState(RunStatus.ACTIVE, _statistics.value)
         pebbleMessenger?.sendGraphData(_statistics.value)
+        _statistics.value.currentLocation?.let { maybeFetchWeather(it) }
         startTimer()
     }
 
@@ -480,11 +515,23 @@ class RunTrackerEngine(
         locationTracker.stopTracking()
 
         val now = Clock.System.now(); val localTime = now.toLocalDateTime(TimeZone.currentSystemDefault())
+        workoutEndTime = now
         val defaultName = "${localTime.year}${localTime.monthNumber.toString().padStart(2, '0')}${localTime.dayOfMonth.toString().padStart(2, '0')}-${localTime.hour.toString().padStart(2, '0')}${localTime.minute.toString().padStart(2, '0')}"
 
         _statistics.update { it.copy(status = RunStatus.FINISHED, name = defaultName) }
         RunState.updateStats(_statistics.value)
         RunState.setStatus(RunStatus.FINISHED)
+
+        // If weather wasn't fetched yet (e.g. offline at start), retry once on finish for GPS workouts
+        val currentStats = _statistics.value
+        if (currentStats.weatherCondition == null && currentStats.temperatureC == null) {
+            val fallbackLoc = currentStats.route.lastOrNull { it.latitude != 0.0 || it.longitude != 0.0 }
+                ?: currentStats.currentLocation
+            if (fallbackLoc != null) {
+                hasAttemptedWeatherFetch = false
+                maybeFetchWeather(fallbackLoc)
+            }
+        }
 
         pebbleMessenger?.sendState(RunStatus.FINISHED, _statistics.value)
     }
@@ -611,6 +658,180 @@ class RunTrackerEngine(
         lastIncomingSteps = totalSteps
     }
 
+    fun ingestPebbleTelemetryBatch(batch: PebbleTelemetryBatch) {
+        val status = _statistics.value.status
+        if (status == RunStatus.IDLE || status == RunStatus.RESULT) return
+        if (batch.samples.isEmpty()) return
+
+        // If workout is FINISHED on phone, ignore any extra samples recorded on watch after finish()
+        val endCutoffSec = if (status == RunStatus.FINISHED) workoutEndTime?.epochSeconds?.plus(2L) else null
+        val eligibleSamples = if (endCutoffSec != null) {
+            batch.samples.filter { it.timestampSeconds <= endCutoffSec }
+        } else {
+            batch.samples
+        }
+        if (eligibleSamples.isEmpty()) return
+
+        // 1. Live HR fast-path: immediately restore real-time HR on reconnect even while backfilling old chunks
+        val liveHr = batch.latestLiveHeartRate ?: eligibleSamples.lastOrNull { it.heartRate != null }?.heartRate
+        if (liveHr != null && (status == RunStatus.ACTIVE || status == RunStatus.PAUSED || status == RunStatus.PREPARING || status == RunStatus.READY)) {
+            val nowMs = Clock.System.now().toEpochMilliseconds()
+            lastBpmValue = liveHr
+            lastPebbleHrTimestamp = nowMs
+            _statistics.update { it.copy(latestPebbleHeartRate = liveHr) }
+            reEvaluateHeartRateSource()
+        }
+
+        // 2. Idempotent step accumulation (only apply deltas for timestamps strictly newer than last applied)
+        var addedSteps = 0
+        for (sample in eligibleSamples) {
+            if (sample.timestampSeconds > lastAppliedPebbleStepTs) {
+                if (sample.stepDelta > 0 && (status == RunStatus.ACTIVE || status == RunStatus.PAUSED || status == RunStatus.FINISHED)) {
+                    addedSteps += sample.stepDelta
+                }
+                lastAppliedPebbleStepTs = sample.timestampSeconds
+            }
+        }
+        if (addedSteps > 0) {
+            totalAccumulatedSteps += addedSteps
+        }
+
+        // 3. Atomically backfill heartRate & steps into stats.route (and insert GPS-less points for GPS-lost gaps)
+        var anyRouteModified = false
+        var anyHrAdded = false
+
+        _statistics.update { stats ->
+            val mutableRoute = stats.route.toMutableList()
+            var routeModified = false
+            val backfilledHeartRates = mutableListOf<Int>()
+            val insertedGapPoints = mutableListOf<LocationPoint>()
+            val intervalSec = batch.intervalSeconds.toLong().coerceAtLeast(1L)
+            val toleranceSec = maxOf(intervalSec, 2L)
+            val workoutStartSec = stats.startTime?.epochSeconds
+            var routeSearchStart = 0
+
+            for (sample in eligibleSamples) {
+                val sampleStartSec = sample.timestampSeconds
+                val sampleEndSec = sampleStartSec + intervalSec
+                var matchedExistingPoint = false
+
+                while (routeSearchStart < mutableRoute.size &&
+                    mutableRoute[routeSearchStart].timestamp.epochSeconds < sampleStartSec - toleranceSec
+                ) {
+                    routeSearchStart++
+                }
+
+                var idx = routeSearchStart
+                while (idx < mutableRoute.size) {
+                    val pt = mutableRoute[idx]
+                    val ptSec = pt.timestamp.epochSeconds
+                    if (ptSec >= sampleEndSec + toleranceSec) break
+
+                    val inWindow = if (intervalSec == 1L) {
+                        kotlin.math.abs(ptSec - sampleStartSec) <= 1L
+                    } else {
+                        ptSec in sampleStartSec until sampleEndSec
+                    }
+
+                    if (inWindow) {
+                        matchedExistingPoint = true
+                        val newHr = if (pt.heartRate == null && sample.heartRate != null) sample.heartRate else pt.heartRate
+                        val newSteps = if (addedSteps > 0 && (pt.steps == null || pt.steps < totalAccumulatedSteps) && ptSec >= sampleStartSec) {
+                            totalAccumulatedSteps
+                        } else {
+                            pt.steps
+                        }
+                        if (newHr != pt.heartRate || newSteps != pt.steps) {
+                            mutableRoute[idx] = pt.copy(heartRate = newHr, steps = newSteps)
+                            routeModified = true
+                        }
+                    }
+                    idx++
+                }
+
+                // GPS-lost gap backfill: if no route point existed for this timestamp, insert a GPS-less HR point
+                if (!matchedExistingPoint &&
+                    sample.heartRate != null &&
+                    !batch.isLive &&
+                    (workoutStartSec == null || sampleStartSec >= workoutStartSec - 2L)
+                ) {
+                    insertedGapPoints.add(
+                        LocationPoint(
+                            latitude = 0.0,
+                            longitude = 0.0,
+                            heartRate = sample.heartRate,
+                            steps = totalAccumulatedSteps,
+                            timestamp = Instant.fromEpochSeconds(sampleStartSec),
+                        )
+                    )
+                    routeModified = true
+                }
+
+                if (sample.heartRate != null && !batch.isLive) {
+                    backfilledHeartRates.add(sample.heartRate)
+                }
+            }
+
+            if (insertedGapPoints.isNotEmpty()) {
+                mutableRoute.addAll(insertedGapPoints)
+                mutableRoute.sortBy { it.timestamp.toEpochMilliseconds() }
+            }
+
+            val activeHr = stats.currentHeartRate
+            val appendLiveHr = if (batch.isLive && activeHr != null && stats.hrSource == "PEBBLE") {
+                listOf(activeHr)
+            } else {
+                emptyList()
+            }
+
+            anyRouteModified = routeModified
+            anyHrAdded = backfilledHeartRates.isNotEmpty() || appendLiveHr.isNotEmpty()
+
+            if (addedSteps <= 0 && !routeModified && !anyHrAdded) {
+                return@update stats
+            }
+
+            val updatedHeartRates = when {
+                routeModified -> {
+                    val routeHrs = mutableRoute.mapNotNull { it.heartRate }
+                    if (routeHrs.isNotEmpty()) routeHrs else stats.heartRates + backfilledHeartRates + appendLiveHr
+                }
+                anyHrAdded -> stats.heartRates + backfilledHeartRates + appendLiveHr
+                else -> stats.heartRates
+            }
+            val profile = appSettings?.calorieProfile() ?: CalorieProfile(weightKg = 70.0f)
+            val updatedCalories = if (stats.totalSeconds > 0) {
+                HealthUtils.calculateCalories(
+                    stats.activityType,
+                    profile,
+                    stats.totalSeconds,
+                    stats.totalDistanceMeters,
+                    stats.totalElevationGain,
+                    if (updatedHeartRates.isNotEmpty()) updatedHeartRates.average() else null
+                )
+            } else {
+                stats.calories
+            }
+            stats.copy(
+                steps = totalAccumulatedSteps,
+                heartRates = updatedHeartRates,
+                calories = updatedCalories,
+                route = if (routeModified) mutableRoute.toList() else stats.route
+            )
+        }
+
+        if (addedSteps > 0 || anyRouteModified || anyHrAdded) {
+            val updated = _statistics.value
+            RunState.updateStats(updated)
+            if (!batch.hasMore && (status == RunStatus.ACTIVE || status == RunStatus.PAUSED)) {
+                pebbleMessenger?.sendStatistics(updated)
+                if (!batch.isLive) {
+                    pebbleMessenger?.sendGraphData(updated)
+                }
+            }
+        }
+    }
+
     fun triggerStatisticsUpdate() { 
         startSmartAutoConnect()
         pebbleMessenger?.sendFullSync(_statistics.value) 
@@ -648,15 +869,20 @@ class RunTrackerEngine(
 
                 reEvaluateHeartRateSource()
 
-                var triggerTimeNotif = false
-                var triggerDistNotif = false
-
                 _statistics.update { stats ->
                     if (stats.status != RunStatus.ACTIVE) return@update stats
 
                     val nextSeconds = stats.totalSeconds + 1
+                    val usesGps = WorkoutTypeRegistry.getDefinition(stats.activityType).usesGps
+                    val indoorSensorSpeedMps = if (!usesGps) stats.currentSensorSpeedKmh?.let { it / 3.6 } else null
+                    val nextDistanceMeters = if (!usesGps && indoorSensorSpeedMps != null && indoorSensorSpeedMps > 0.0) {
+                        stats.totalDistanceMeters + indoorSensorSpeedMps
+                    } else {
+                        stats.totalDistanceMeters
+                    }
+
                     val profile = appSettings?.calorieProfile() ?: CalorieProfile(weightKg = 70.0f)
-                    val currentCalories = HealthUtils.calculateCalories(stats.activityType, profile, nextSeconds, stats.totalDistanceMeters, stats.totalElevationGain, if (stats.heartRates.isNotEmpty()) stats.heartRates.average() else null)
+                    val currentCalories = HealthUtils.calculateCalories(stats.activityType, profile, nextSeconds, nextDistanceMeters, stats.totalElevationGain, if (stats.heartRates.isNotEmpty()) stats.heartRates.average() else null)
 
                     // パワー & ケイデンスの毎秒サンプリング（移動平均計算用）
                     val pwrSample = stats.currentPower ?: if (stats.isBlePowerActive) 0 else null
@@ -665,99 +891,51 @@ class RunTrackerEngine(
                     val cadSample = stats.currentCadence ?: if (stats.isBleCscActive) 0 else null
                     val updatedCadences = if (cadSample != null) stats.cadences + cadSample else stats.cadences
 
-                    val updatedStats = stats.copy(
-                        totalSeconds = nextSeconds, 
+                    // GPSオフ（屋内）ワークアウトでも、心拍・歩数・ケイデンス・パワーの時系列グラフや
+                    // Health Connect / TCX 同期が機能するよう、毎秒タイムスタンプ付きデータ点を記録する
+                    val updatedRoute = if (!usesGps) {
+                        val isSegStart = isResumePending
+                        isResumePending = false
+                        val nowInstant = Clock.System.now()
+                        val prevMs = stats.route.lastOrNull()?.timestamp?.toEpochMilliseconds() ?: Long.MIN_VALUE
+                        val safeTimestamp = if (nowInstant.toEpochMilliseconds() >= prevMs) {
+                            nowInstant
+                        } else {
+                            Instant.fromEpochMilliseconds(prevMs)
+                        }
+                        stats.route + LocationPoint(
+                            latitude = 0.0,
+                            longitude = 0.0,
+                            speed = indoorSensorSpeedMps,
+                            heartRate = stats.currentHeartRate,
+                            steps = stats.steps,
+                            cadence = stats.currentCadence,
+                            power = stats.currentPower,
+                            sensorSpeed = indoorSensorSpeedMps,
+                            timestamp = safeTimestamp,
+                            isSegmentStart = isSegStart,
+                        )
+                    } else {
+                        stats.route
+                    }
+
+                    stats.copy(
+                        totalSeconds = nextSeconds,
+                        totalDistanceMeters = nextDistanceMeters,
                         calories = currentCalories,
                         powers = updatedPowers,
-                        cadences = updatedCadences
+                        cadences = updatedCadences,
+                        route = updatedRoute,
                     )
-
-                    val timeStep = appSettings?.notificationTimeSeconds ?: 0
-                    if (timeStep > 0) {
-                        val currentIntervalCount = (nextSeconds / timeStep).toInt()
-
-                        if (lastTimeStep != -1 && lastTimeStep != timeStep) {
-                            lastNotifiedTimeCount = currentIntervalCount
-                        }
-                        lastTimeStep = timeStep
-
-                        if (currentIntervalCount > lastNotifiedTimeCount) {
-                            triggerTimeNotif = true
-                        } else if (currentIntervalCount < lastNotifiedTimeCount) {
-                            lastNotifiedTimeCount = currentIntervalCount
-                        }
-                    }
-
-                    val distStep = appSettings?.notificationDistanceStep ?: 0.0f
-                    if (distStep > 0.0f) {
-                        val unitMeters = if (appSettings?.isMetric == true) 1000.0 else 1609.344
-                        val threshold = distStep * unitMeters
-                        val currentLapIdx = (updatedStats.totalDistanceMeters / threshold).toInt()
-
-                        if (lastDistStep != -1.0f && lastDistStep != distStep) {
-                            lastNotifiedDistanceKm = currentLapIdx
-                        }
-                        lastDistStep = distStep
-
-                        if (currentLapIdx > lastNotifiedDistanceKm) {
-                            triggerDistNotif = true
-                        } else if (currentLapIdx < lastNotifiedDistanceKm) {
-                            lastNotifiedDistanceKm = currentLapIdx
-                        }
-                    }
-
-                    updatedStats
                 }
 
                 val s = _statistics.value
                 if (s.status != RunStatus.ACTIVE) continue
 
-                if (triggerTimeNotif) {
-                    val timeStep = appSettings?.notificationTimeSeconds ?: 0
-                    lastNotifiedTimeCount = (s.totalSeconds / timeStep).toInt()
-                    println("RunTrackerEngine: Triggering Time Notification at ${s.totalSeconds}s")
-                    if (appSettings?.isAutoLaunchOnTimeNotificationEnabled == true) pebbleMessenger?.launchWatchApp()
-                    if (appSettings?.isTimeNotificationVibrationEnabled != false) {
-                        pebbleMessenger?.sendNotification(1)
+                appSettings?.let { settings ->
+                    notificationEvaluator.evaluateTick(s, settings).forEach { event ->
+                        dispatchWorkoutNotification(event)
                     }
-                    val timeMapDelay = appSettings?.autoShowMapAfterTimeNotificationSeconds ?: 0
-                    if (timeMapDelay > 0) {
-                        scope.launch {
-                            delay(timeMapDelay * 1000L)
-                            if (_statistics.value.status == RunStatus.ACTIVE) {
-                                println("RunTrackerEngine: Auto-opening map $timeMapDelay s after time notification")
-                                openMap()
-                            }
-                        }
-                    }
-                }
-
-                if (triggerDistNotif) {
-                    val distStep = appSettings?.notificationDistanceStep ?: 0.0f
-                    val unitMeters = if (appSettings?.isMetric == true) 1000.0 else 1609.344
-                    val threshold = distStep * unitMeters
-                    lastNotifiedDistanceKm = (s.totalDistanceMeters / threshold).toInt()
-                    println("RunTrackerEngine: Triggering Distance Notification at ${s.totalDistanceMeters}m")
-                    if (appSettings?.isAutoLaunchOnDistanceNotificationEnabled == true) pebbleMessenger?.launchWatchApp()
-                    if (appSettings?.isDistNotificationVibrationEnabled != false) {
-                        pebbleMessenger?.sendNotification(0)
-                    }
-                    val distMapDelay = appSettings?.autoShowMapAfterDistNotificationSeconds ?: 0
-                    if (distMapDelay > 0) {
-                        scope.launch {
-                            delay(distMapDelay * 1000L)
-                            if (_statistics.value.status == RunStatus.ACTIVE) {
-                                println("RunTrackerEngine: Auto-opening map $distMapDelay s after dist notification")
-                                openMap()
-                            }
-                        }
-                    }
-                }
-
-                if (appSettings?.isHrZoneNotificationEnabled == true) {
-                    checkHeartRateZoneNotification(s.currentHeartRate)
-                } else {
-                    resetHrZoneState()
                 }
 
                 if (s.totalSeconds % 10 == 0L) {
@@ -770,79 +948,58 @@ class RunTrackerEngine(
         }
     }
 
-    internal fun checkHeartRateZoneNotification(currentHr: Int?) {
-        val settings = appSettings ?: return
-        if (!settings.isHrZoneNotificationEnabled) {
-            resetHrZoneState()
-            return
-        }
-
-        if (currentHr == null || currentHr <= 0) {
-            secondsInTargetZone = 0
-            secondsTooHigh = 0
-            secondsTooLow = 0
-            return
-        }
-
-        val currentType = _statistics.value.activityType
-        val minBpm = settings.getHrZoneMin(currentType)
-        val maxBpm = settings.getHrZoneMax(currentType)
-        val outDuration = settings.hrZoneOutDurationSeconds.coerceAtLeast(3)
-        val repeatInterval = settings.hrZoneRepeatIntervalSeconds
-
-        when {
-            currentHr > maxBpm -> {
-                secondsTooHigh++
-                secondsTooLow = 0
-                secondsInTargetZone = 0
-
-                if (hrZoneState != HrZoneState.TOO_HIGH && secondsTooHigh >= outDuration) {
-                    hrZoneState = HrZoneState.TOO_HIGH
-                    secondsTooHigh = 0
-                    println("RunTrackerEngine: HR too high ($currentHr bpm > $maxBpm bpm for ${outDuration}s)")
-                    pebbleMessenger?.sendNotification(21)
-                } else if (hrZoneState == HrZoneState.TOO_HIGH && repeatInterval > 0 && secondsTooHigh >= repeatInterval) {
-                    secondsTooHigh = 0
-                    println("RunTrackerEngine: HR still too high ($currentHr bpm > $maxBpm bpm, repeated after ${repeatInterval}s)")
-                    pebbleMessenger?.sendNotification(21)
-                }
+    private fun dispatchWorkoutNotification(event: WorkoutNotificationEvent) {
+        when (event) {
+            is WorkoutNotificationEvent.TimeIntervalReached -> {
+                println("RunTrackerEngine: Triggering Time Notification at ${event.elapsedSeconds}s")
+                if (event.shouldAutoLaunchWatchApp) pebbleMessenger?.launchWatchApp()
+                if (event.shouldVibrate) pebbleMessenger?.sendNotification(event.pebbleNotificationType)
+                scheduleDelayedAutoShowMap(event.autoShowMapDelaySeconds, "time")
             }
-            currentHr < minBpm -> {
-                secondsTooLow++
-                secondsTooHigh = 0
-                secondsInTargetZone = 0
-
-                if (hrZoneState != HrZoneState.TOO_LOW && secondsTooLow >= outDuration) {
-                    hrZoneState = HrZoneState.TOO_LOW
-                    secondsTooLow = 0
-                    println("RunTrackerEngine: HR too low ($currentHr bpm < $minBpm bpm for ${outDuration}s)")
-                    pebbleMessenger?.sendNotification(22)
-                } else if (hrZoneState == HrZoneState.TOO_LOW && repeatInterval > 0 && secondsTooLow >= repeatInterval) {
-                    secondsTooLow = 0
-                    println("RunTrackerEngine: HR still too low ($currentHr bpm < $minBpm bpm, repeated after ${repeatInterval}s)")
-                    pebbleMessenger?.sendNotification(22)
-                }
+            is WorkoutNotificationEvent.DistanceIntervalReached -> {
+                println("RunTrackerEngine: Triggering Distance Notification at ${event.totalDistanceMeters}m")
+                if (event.shouldAutoLaunchWatchApp) pebbleMessenger?.launchWatchApp()
+                if (event.shouldVibrate) pebbleMessenger?.sendNotification(event.pebbleNotificationType)
+                scheduleDelayedAutoShowMap(event.autoShowMapDelaySeconds, "dist")
             }
-            else -> {
-                secondsInTargetZone++
-                secondsTooHigh = 0
-                secondsTooLow = 0
-
-                if (hrZoneState != HrZoneState.IN_ZONE && secondsInTargetZone >= 3) {
-                    hrZoneState = HrZoneState.IN_ZONE
-                    secondsInTargetZone = 0
-                    println("RunTrackerEngine: HR in zone ($currentHr bpm in $minBpm..$maxBpm for 3s)")
-                    pebbleMessenger?.sendNotification(20)
-                }
+            is WorkoutNotificationEvent.HeartRateInZone -> {
+                println("RunTrackerEngine: HR in zone (${event.currentBpm} bpm in ${event.minBpm}..${event.maxBpm} for 3s)")
+                pebbleMessenger?.sendNotification(event.pebbleNotificationType)
+            }
+            is WorkoutNotificationEvent.HeartRateTooHigh -> {
+                println("RunTrackerEngine: HR too high (${event.currentBpm} bpm > ${event.maxBpm} bpm, repeat=${event.isRepeat})")
+                pebbleMessenger?.sendNotification(event.pebbleNotificationType)
+            }
+            is WorkoutNotificationEvent.HeartRateTooLow -> {
+                println("RunTrackerEngine: HR too low (${event.currentBpm} bpm < ${event.minBpm} bpm, repeat=${event.isRepeat})")
+                pebbleMessenger?.sendNotification(event.pebbleNotificationType)
             }
         }
     }
 
+    private fun scheduleDelayedAutoShowMap(delaySeconds: Int, reason: String) {
+        if (delaySeconds <= 0) return
+        scope.launch {
+            delay(delaySeconds * 1000L)
+            if (_statistics.value.status == RunStatus.ACTIVE &&
+                WorkoutTypeRegistry.getDefinition(_statistics.value.activityType).usesGps
+            ) {
+                println("RunTrackerEngine: Auto-opening map ${delaySeconds}s after $reason notification")
+                openMap()
+            }
+        }
+    }
+
+    internal fun checkHeartRateZoneNotification(currentHr: Int?) {
+        val settings = appSettings ?: return
+        val event = notificationEvaluator.evaluateHeartRateZone(currentHr, _statistics.value.activityType, settings)
+        if (event != null) {
+            dispatchWorkoutNotification(event)
+        }
+    }
+
     internal fun resetHrZoneState() {
-        hrZoneState = HrZoneState.INITIAL
-        secondsInTargetZone = 0
-        secondsTooHigh = 0
-        secondsTooLow = 0
+        notificationEvaluator.resetHrZoneState()
     }
 
     private fun handleNewLocation(location: LocationPoint) {
@@ -881,12 +1038,7 @@ class RunTrackerEngine(
                 resetTimeoutTimer()
 
                 if (appSettings?.isAutoShowMapOnReadyEnabled == true) {
-                    val defaultZoom = when (activityType) {
-                        hag1987haaa.pebble.iron.domain.model.ActivityType.WALKING,
-                        hag1987haaa.pebble.iron.domain.model.ActivityType.HIKING -> 16
-                        hag1987haaa.pebble.iron.domain.model.ActivityType.CYCLING -> 14
-                        else -> 15
-                    }
+                    val defaultZoom = appSettings.getMapZoomForActivity(activityType)
                     pebbleMessenger?.setMapZoom(defaultZoom)
                     scope.launch {
                         kotlinx.coroutines.delay(600)
@@ -923,7 +1075,7 @@ class RunTrackerEngine(
         }
         val filteredLocation = locationSmoother.smooth(rawLocationWindow)
 
-        val isSegStart = isResumePending || fullRoute.isEmpty()
+        val isSegStart = isResumePending || _statistics.value.route.isEmpty()
         isResumePending = false
 
         var distanceDelta = 0.0
@@ -955,38 +1107,71 @@ class RunTrackerEngine(
             isSegmentStart = isSegStart,
         )
 
-        val prevTimestampMs = fullRoute.lastOrNull()?.timestamp?.toEpochMilliseconds() ?: Long.MIN_VALUE
-        val safeTimestampMs = maxOf(filteredLocation.timestamp.toEpochMilliseconds(), prevTimestampMs)
-        val safeTimestamp = if (safeTimestampMs == filteredLocation.timestamp.toEpochMilliseconds()) {
-            filteredLocation.timestamp
-        } else {
-            Instant.fromEpochMilliseconds(safeTimestampMs)
-        }
-
-        val statsNow = _statistics.value
-        val finalLocation = filteredLocation.copy(
-            timestamp = safeTimestamp,
-            heartRate = location.heartRate ?: statsNow.currentHeartRate,
-            cadence = statsNow.currentCadence,
-            power = statsNow.currentPower,
-            sensorSpeed = statsNow.currentSensorSpeedKmh?.let { it / 3.6 },
-            steps = statsNow.steps,
-            isSegmentStart = isSegStart,
-        )
-
-        fullRoute.add(finalLocation)
-
-        _statistics.update {
-            it.copy(
-                totalDistanceMeters =
-                    it.totalDistanceMeters + distanceDelta,
-                totalElevationGain =
-                    it.totalElevationGain + elevationDelta,
-                route = fullRoute.toList(),
-            ).also { s ->
-                pebbleMessenger?.sendStatistics(s)
-                RunState.updateStats(s)
+        var addedPoint: LocationPoint? = null
+        _statistics.update { statsNow ->
+            val prevTimestampMs = statsNow.route.lastOrNull()?.timestamp?.toEpochMilliseconds() ?: Long.MIN_VALUE
+            val safeTimestampMs = maxOf(filteredLocation.timestamp.toEpochMilliseconds(), prevTimestampMs)
+            val safeTimestamp = if (safeTimestampMs == filteredLocation.timestamp.toEpochMilliseconds()) {
+                filteredLocation.timestamp
+            } else {
+                Instant.fromEpochMilliseconds(safeTimestampMs)
             }
+
+            val finalLocation = filteredLocation.copy(
+                timestamp = safeTimestamp,
+                heartRate = location.heartRate ?: statsNow.currentHeartRate,
+                cadence = statsNow.currentCadence,
+                power = statsNow.currentPower,
+                sensorSpeed = statsNow.currentSensorSpeedKmh?.let { it / 3.6 },
+                steps = statsNow.steps,
+                isSegmentStart = isSegStart,
+            )
+            addedPoint = finalLocation
+
+            statsNow.copy(
+                totalDistanceMeters = statsNow.totalDistanceMeters + distanceDelta,
+                totalElevationGain = statsNow.totalElevationGain + elevationDelta,
+                route = statsNow.route + finalLocation,
+            )
+        }
+        val latestStats = _statistics.value
+        if (!hasAttemptedWeatherFetch) {
+            addedPoint?.let { maybeFetchWeather(it) }
+        }
+        pebbleMessenger?.sendStatistics(latestStats)
+        RunState.updateStats(latestStats)
+    }
+
+    private var weatherFetchJob: Job? = null
+    private var hasAttemptedWeatherFetch: Boolean = false
+
+    private fun maybeFetchWeather(location: LocationPoint) {
+        val fetcher = weatherFetcher ?: return
+        if (hasAttemptedWeatherFetch) return
+        val usesGps = WorkoutTypeRegistry.getDefinition(_statistics.value.activityType).usesGps
+        if (!usesGps) return
+        if (location.latitude == 0.0 && location.longitude == 0.0) return
+
+        hasAttemptedWeatherFetch = true
+        weatherFetchJob?.cancel()
+        weatherFetchJob = scope.launch {
+            val snapshot = try {
+                fetcher.fetchCurrentWeather(location.latitude, location.longitude)
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+
+            val currentStatus = RunState.status.value
+            if (currentStatus == RunStatus.IDLE || currentStatus == RunStatus.RESULT) return@launch
+
+            _statistics.update { stats ->
+                stats.copy(
+                    weatherCondition = stats.weatherCondition ?: snapshot.condition.name,
+                    temperatureC = stats.temperatureC ?: snapshot.temperatureC,
+                    windSpeedMs = stats.windSpeedMs ?: snapshot.windSpeedMs,
+                )
+            }
+            RunState.updateStats(_statistics.value)
         }
     }
 
