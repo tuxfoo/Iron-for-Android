@@ -20,6 +20,7 @@ import hag1987haaa.pebble.iron.domain.tracker.RunState
 import hag1987haaa.pebble.iron.domain.tracker.RunStatus
 import hag1987haaa.pebble.iron.util.AutoExporter
 import hag1987haaa.pebble.iron.util.HealthUtils
+import hag1987haaa.pebble.iron.util.WorkoutNotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -252,6 +253,7 @@ class TrackingService : Service() {
                     weatherCondition = stats.weatherCondition,
                     temperatureC = stats.temperatureC,
                     windSpeedMs = stats.windSpeedMs,
+                    windDirectionDeg = stats.windDirectionDeg,
                     notes = stats.notes,
                     route = stats.route
                 ).withSanitizedTimestamps()
@@ -272,9 +274,20 @@ class TrackingService : Service() {
                 
                 // 3. データベースから「保存完了した完全なデータ（route/ID含む）」を読み直して自動エクスポートを実行
                 val savedRun = KmpDependencies.runRepository.getRunDetails(savedId)
-                if (savedRun != null) {
+                val exportedFormats = if (savedRun != null) {
                     AutoExporter.execute(applicationContext, savedRun)
+                } else {
+                    emptyList()
                 }
+
+                // 4. 保存・連携・エクスポート完了のサマリー通知を送出（Pebbleへも転送）
+                WorkoutNotificationHelper.notifyWorkoutSaved(
+                    context = applicationContext,
+                    run = savedRun ?: run.copy(id = savedId),
+                    mode = WorkoutNotificationHelper.SaveMode.NORMAL,
+                    healthConnectSynced = hcId != null,
+                    exportedFormats = exportedFormats,
+                )
 
                 // エンジンをリザルト表示モードへ移行
                 KmpDependencies.trackerEngine.saveToResult()
@@ -334,6 +347,7 @@ class TrackingService : Service() {
                     weatherCondition = stats.weatherCondition,
                     temperatureC = stats.temperatureC,
                     windSpeedMs = stats.windSpeedMs,
+                    windDirectionDeg = stats.windDirectionDeg,
                     notes = stats.notes,
                     route = stats.route
                 ).withSanitizedTimestamps()
@@ -354,9 +368,20 @@ class TrackingService : Service() {
 
                 // 3. 自動エクスポートを実行
                 val savedRun = KmpDependencies.runRepository.getRunDetails(savedId)
-                if (savedRun != null) {
+                val exportedFormats = if (savedRun != null) {
                     AutoExporter.execute(applicationContext, savedRun)
+                } else {
+                    emptyList()
                 }
+
+                // 4. 保存・連携・エクスポート完了のサマリー通知を送出（Pebbleへも転送）
+                WorkoutNotificationHelper.notifyWorkoutSaved(
+                    context = applicationContext,
+                    run = savedRun ?: run.copy(id = savedId),
+                    mode = WorkoutNotificationHelper.SaveMode.NORMAL,
+                    healthConnectSynced = hcId != null,
+                    exportedFormats = exportedFormats,
+                )
 
                 // トラッキングリセット
                 KmpDependencies.trackerEngine.resetToIdle()

@@ -12,8 +12,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.rotate
 import hag1987haaa.pebble.iron.*
 import hag1987haaa.pebble.iron.domain.model.WeatherCondition
+import hag1987haaa.pebble.iron.domain.model.WindDirection
 import hag1987haaa.pebble.iron.domain.settings.TemperatureUnit
 import hag1987haaa.pebble.iron.domain.settings.WindSpeedUnit
 import org.jetbrains.compose.resources.stringResource
@@ -91,6 +93,18 @@ private fun WeatherCondition.displayIcon(): ImageVector = when (this) {
     WeatherCondition.SNOWY -> Icons.Default.AcUnit
 }
 
+@Composable
+private fun WindDirection.displayLabel(): String = when (this) {
+    WindDirection.N -> stringResource(Res.string.detail_wind_dir_n)
+    WindDirection.NE -> stringResource(Res.string.detail_wind_dir_ne)
+    WindDirection.E -> stringResource(Res.string.detail_wind_dir_e)
+    WindDirection.SE -> stringResource(Res.string.detail_wind_dir_se)
+    WindDirection.S -> stringResource(Res.string.detail_wind_dir_s)
+    WindDirection.SW -> stringResource(Res.string.detail_wind_dir_sw)
+    WindDirection.W -> stringResource(Res.string.detail_wind_dir_w)
+    WindDirection.NW -> stringResource(Res.string.detail_wind_dir_nw)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkoutWeatherNotesCard(
@@ -100,6 +114,8 @@ fun WorkoutWeatherNotesCard(
     onTemperatureInputChange: (String) -> Unit,
     windSpeedInput: String,
     onWindSpeedInputChange: (String) -> Unit,
+    windDirectionDeg: Int?,
+    onWindDirectionDegChange: (Int?) -> Unit,
     notesInput: String,
     onNotesInputChange: (String) -> Unit,
     temperatureUnit: TemperatureUnit,
@@ -126,7 +142,10 @@ fun WorkoutWeatherNotesCard(
     val parsedWindMs = remember(windSpeedInput, windSpeedUnit) {
         parseWindSpeedToMs(windSpeedInput, windSpeedUnit)
     }
-    val hasAnyValue = selectedWeather != null || parsedTempC != null || parsedWindMs != null || notesInput.isNotBlank()
+    val selectedWindDirection = remember(windDirectionDeg) {
+        WindDirection.fromDegrees(windDirectionDeg)
+    }
+    val hasAnyValue = selectedWeather != null || parsedTempC != null || parsedWindMs != null || selectedWindDirection != null || notesInput.isNotBlank()
 
     Surface(
         tonalElevation = 2.dp,
@@ -203,7 +222,8 @@ fun WorkoutWeatherNotesCard(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Temperature & Wind Speed side by side
+                // Temperature & Wind Speed (with compact Wind Direction dropdown) side by side
+                var windDirMenuExpanded by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -223,6 +243,10 @@ fun WorkoutWeatherNotesCard(
                         modifier = Modifier.weight(1f)
                     )
 
+                    val windFieldLabel = selectedWindDirection?.let { dir ->
+                        "${stringResource(Res.string.detail_weather_wind_label)} (${dir.displayLabel()})"
+                    } ?: stringResource(Res.string.detail_weather_wind_label)
+
                     OutlinedTextField(
                         value = windSpeedInput,
                         onValueChange = { raw ->
@@ -231,11 +255,62 @@ fun WorkoutWeatherNotesCard(
                                 onWindSpeedInputChange(filtered)
                             }
                         },
-                        label = { Text(stringResource(Res.string.detail_weather_wind_label)) },
+                        label = { Text(windFieldLabel, maxLines = 1) },
                         suffix = { Text(windUnitSuffix) },
+                        trailingIcon = {
+                            Box {
+                                IconButton(onClick = { windDirMenuExpanded = true }) {
+                                    if (windDirectionDeg != null) {
+                                        Icon(
+                                            imageVector = Icons.Default.Navigation,
+                                            contentDescription = stringResource(Res.string.detail_weather_wind_direction_label),
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .rotate((windDirectionDeg + 180).toFloat())
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDropDown,
+                                            contentDescription = stringResource(Res.string.detail_weather_wind_direction_label),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = windDirMenuExpanded,
+                                    onDismissRequest = { windDirMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("--") },
+                                        onClick = {
+                                            onWindDirectionDegChange(null)
+                                            windDirMenuExpanded = false
+                                        }
+                                    )
+                                    WindDirection.entries.forEach { dir ->
+                                        DropdownMenuItem(
+                                            text = { Text(dir.displayLabel()) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.Navigation,
+                                                    contentDescription = null,
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .rotate((dir.degrees + 180).toFloat())
+                                                )
+                                            },
+                                            onClick = {
+                                                onWindDirectionDegChange(dir.degrees)
+                                                windDirMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1.2f)
                     )
                 }
 
@@ -276,7 +351,7 @@ fun WorkoutWeatherNotesCard(
                         color = MaterialTheme.colorScheme.outline
                     )
                 } else {
-                    if (selectedWeather != null || parsedTempC != null || parsedWindMs != null) {
+                    if (selectedWeather != null || parsedTempC != null || parsedWindMs != null || selectedWindDirection != null) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -307,23 +382,47 @@ fun WorkoutWeatherNotesCard(
                                     }
                                 )
                             }
-                            parsedWindMs?.let { speedMs ->
+                            if (parsedWindMs != null || selectedWindDirection != null) {
+                                val windLabel = buildString {
+                                    if (parsedWindMs != null) {
+                                        append("${formatWindSpeedInput(parsedWindMs, windSpeedUnit)} $windUnitSuffix")
+                                    }
+                                    if (selectedWindDirection != null) {
+                                        if (isNotEmpty()) append(" ")
+                                        append(selectedWindDirection.displayLabel())
+                                        windDirectionDeg?.let { deg ->
+                                            append(" (${WindDirection.normalizeDegrees(deg)}°)")
+                                        }
+                                    }
+                                }
                                 AssistChip(
                                     onClick = onStartEdit,
-                                    label = { Text("${formatWindSpeedInput(speedMs, windSpeedUnit)} $windUnitSuffix") },
+                                    label = { Text(windLabel) },
                                     leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Air,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        if (windDirectionDeg != null) {
+                                            // Meteorological wind direction is where wind blows FROM;
+                                            // rotate arrow +180 deg to show direction wind blows TOWARD.
+                                            Icon(
+                                                imageVector = Icons.Default.Navigation,
+                                                contentDescription = null,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .rotate((windDirectionDeg + 180).toFloat())
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.Air,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
                                 )
                             }
                         }
                     }
                     if (notesInput.isNotBlank()) {
-                        if (selectedWeather != null || parsedTempC != null || parsedWindMs != null) {
+                        if (selectedWeather != null || parsedTempC != null || parsedWindMs != null || selectedWindDirection != null) {
                             Spacer(modifier = Modifier.height(8.dp))
                         }
                         Text(
