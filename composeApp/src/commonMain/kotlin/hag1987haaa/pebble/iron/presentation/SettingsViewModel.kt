@@ -18,6 +18,9 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     private val _isMusicControlEnabled = MutableStateFlow(settings.isMusicControlEnabled)
     val isMusicControlEnabled: StateFlow<Boolean> = _isMusicControlEnabled.asStateFlow()
 
+    private val _isMusicSwipeInverted = MutableStateFlow(settings.isMusicSwipeInverted)
+    val isMusicSwipeInverted: StateFlow<Boolean> = _isMusicSwipeInverted.asStateFlow()
+
     private val _isLongPressEnabled = MutableStateFlow(settings.isLongPressEnabled)
     val isLongPressEnabled: StateFlow<Boolean> = _isLongPressEnabled.asStateFlow()
 
@@ -121,6 +124,8 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
 
     val isHrZoneNotificationEnabled: StateFlow<Boolean> = settings.isHrZoneNotificationEnabledFlow
     val activityHrZoneEnabled: StateFlow<Map<String, Boolean>> = settings.activityHrZoneEnabledFlow
+    val activityAutoPauseEnabled: StateFlow<Map<String, Boolean>> = settings.activityAutoPauseEnabledFlow
+    val isManualPauseMoveReminderEnabled: StateFlow<Boolean> = settings.isManualPauseMoveReminderEnabledFlow
     val hrZoneOutDurationSeconds: StateFlow<Int> = settings.hrZoneOutDurationSecondsFlow
     val hrZoneRepeatIntervalSeconds: StateFlow<Int> = settings.hrZoneRepeatIntervalSecondsFlow
     val activityHrZoneMins: StateFlow<Map<String, Int>> = settings.activityHrZoneMinsFlow
@@ -226,6 +231,12 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     fun updateMusicControlEnabled(enabled: Boolean) {
         settings.isMusicControlEnabled = enabled
         _isMusicControlEnabled.value = enabled
+        settings.save()
+    }
+
+    fun updateMusicSwipeInverted(inverted: Boolean) {
+        settings.isMusicSwipeInverted = inverted
+        _isMusicSwipeInverted.value = inverted
         settings.save()
     }
 
@@ -439,6 +450,14 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
 
     fun updateActivityHrZoneEnabled(type: ActivityType, enabled: Boolean) {
         settings.setHrZoneNotificationEnabled(type, enabled)
+    }
+
+    fun updateActivityAutoPauseEnabled(type: ActivityType, enabled: Boolean) {
+        settings.setAutoPauseEnabled(type, enabled)
+    }
+
+    fun updateManualPauseMoveReminderEnabled(enabled: Boolean) {
+        settings.isManualPauseMoveReminderEnabled = enabled
     }
 
     fun updateHrZoneMinBpm(minBpm: Int) {

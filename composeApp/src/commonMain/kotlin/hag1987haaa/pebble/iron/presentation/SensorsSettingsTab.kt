@@ -58,6 +58,18 @@ fun SensorsSettingsTab(settingsViewModel: SettingsViewModel, actions: AppActions
 
     var selectedDeviceForRegistration by remember { mutableStateOf<BleDevice?>(null) }
     var showWheelCircDialog by remember { mutableStateOf(false) }
+    var showAllBleDevices by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        hag1987haaa.pebble.iron.domain.ble.BleUnsupportedDeviceNotifier.events.collect { ev ->
+            when (ev.sensorType) {
+                BleSensorType.HEART_RATE -> settingsViewModel.removeRegisteredBleHrDevice(ev.address)
+                BleSensorType.CSC -> settingsViewModel.removeRegisteredBleCscDevice(ev.address)
+                BleSensorType.CYCLING_POWER -> settingsViewModel.removeRegisteredBlePowerDevice(ev.address)
+                else -> {}
+            }
+        }
+    }
 
     val registerDeviceWithType: (BleDevice, BleSensorType) -> Unit = { device, type ->
         sensorViewModel.stopScan()
@@ -180,26 +192,119 @@ fun SensorsSettingsTab(settingsViewModel: SettingsViewModel, actions: AppActions
 
         // --- 2. スキャン操作バー ---
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(text = "Manage Sensors", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-                if (isScanning) {
-                    TextButton(onClick = { sensorViewModel.stopScan() }) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Stop Scan")
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(text = "Manage Sensors", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                    if (isScanning) {
+                        TextButton(onClick = { sensorViewModel.stopScan() }) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Stop Scan")
+                        }
+                    } else {
+                        Button(
+                            onClick = { sensorViewModel.startFitnessScan() },
+                            enabled = isBleHrEnabled || isBleCscEnabled || isBlePowerEnabled
+                        ) {
+                            Icon(Icons.Default.BluetoothSearching, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Scan Sensors")
+                        }
                     }
-                } else {
-                    Button(
-                        onClick = { sensorViewModel.startFitnessScan() },
-                        enabled = isBleHrEnabled || isBleCscEnabled || isBlePowerEnabled
-                    ) {
-                        Icon(Icons.Default.BluetoothSearching, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Scan Sensors")
-                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    Text(
+                        text = stringResource(Res.string.settings_ble_show_all_devices),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = showAllBleDevices,
+                        onCheckedChange = { checked ->
+                            showAllBleDevices = checked
+                        }
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        // --- 2.5. スキャン結果一覧（Scan Sensors ボタンの真下に表示） ---
+        if (isScanning) {
+            val allRegistered = registeredHrDevices + registeredCscDevices + registeredPowerDevices
+            val visibleDiscovered = foundDevices
+                .filter { dev -> allRegistered.none { it.startsWith(dev.address, ignoreCase = true) } }
+                .filter { dev -> showAllBleDevices || dev.isFitnessSensor || dev.isConnectedToSystem }
+
+            if (visibleDiscovered.isNotEmpty()) {
+                item {
+                    Text("Discovered Sensors", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                items(visibleDiscovered, key = { it.address }) { device ->
+                    val detectedTypeLabel = buildList {
+                        when {
+                            device.isCyclingPower -> add("Cycling Power")
+                            device.isCsc -> add("Speed & Cadence")
+                            device.isHeartRate -> add("Heart Rate")
+                        }
+                        if (device.isConnectedToSystem) {
+                            add("Connected to phone")
+                        }
+                    }.joinToString(" • ").ifEmpty { null }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
+                            onPairDevice(device)
+                        },
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        ListItem(
+                            leadingContent = {
+                                val icon = when {
+                                    device.isCyclingPower -> Icons.Default.Bolt
+                                    device.isCsc -> Icons.Default.DirectionsBike
+                                    device.isHeartRate -> Icons.Default.MonitorHeart
+                                    else -> Icons.Default.Bluetooth
+                                }
+                                val tint = when {
+                                    device.isHeartRate -> Color(IronColors.HEART_RATE_PINK)
+                                    device.isCyclingPower -> Color(0xFFFFB300)
+                                    else -> MaterialTheme.colorScheme.primary
+                                }
+                                Icon(icon, null, tint = tint)
+                            },
+                            headlineContent = { Text(device.name ?: "Unknown Sensor", fontWeight = FontWeight.SemiBold) },
+                            supportingContent = {
+                                Column {
+                                    Text(device.address, style = MaterialTheme.typography.bodySmall)
+                                    if (detectedTypeLabel != null) {
+                                        Text(
+                                            text = detectedTypeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            },
+                            trailingContent = {
+                                Button(onClick = { onPairDevice(device) }) {
+                                    Text("Pair")
+                                }
+                            }
+                        )
+                    }
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
         }
 
         // --- 3. 登録済みデバイス一覧 (Heart Rate) ---
@@ -304,67 +409,6 @@ fun SensorsSettingsTab(settingsViewModel: SettingsViewModel, actions: AppActions
                 }
             )
             Spacer(modifier = Modifier.height(24.dp))
-        }
-
-        // --- 6. スキャン結果一覧 ---
-        if (isScanning && foundDevices.isNotEmpty()) {
-            item {
-                Text("Discovered Sensors", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            val allRegistered = registeredHrDevices + registeredCscDevices + registeredPowerDevices
-            val unregistered = foundDevices.filter { dev -> allRegistered.none { it.startsWith(dev.address) } }
-
-            items(unregistered) { device ->
-                val detectedTypeLabel = when {
-                    device.isCyclingPower -> "Cycling Power"
-                    device.isCsc -> "Speed & Cadence"
-                    device.isHeartRate -> "Heart Rate"
-                    else -> null
-                }
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
-                        onPairDevice(device)
-                    },
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
-                    ListItem(
-                        leadingContent = {
-                            val icon = when {
-                                device.isCyclingPower -> Icons.Default.Bolt
-                                device.isCsc -> Icons.Default.DirectionsBike
-                                device.isHeartRate -> Icons.Default.MonitorHeart
-                                else -> Icons.Default.Bluetooth
-                            }
-                            val tint = when {
-                                device.isHeartRate -> Color(IronColors.HEART_RATE_PINK)
-                                device.isCyclingPower -> Color(0xFFFFB300)
-                                else -> MaterialTheme.colorScheme.primary
-                            }
-                            Icon(icon, null, tint = tint)
-                        },
-                        headlineContent = { Text(device.name ?: "Unknown Sensor", fontWeight = FontWeight.SemiBold) },
-                        supportingContent = {
-                            Column {
-                                Text(device.address, style = MaterialTheme.typography.bodySmall)
-                                if (detectedTypeLabel != null) {
-                                    Text(
-                                        text = detectedTypeLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        },
-                        trailingContent = {
-                            Button(onClick = { onPairDevice(device) }) {
-                                Text("Pair")
-                            }
-                        }
-                    )
-                }
-            }
         }
     }
 

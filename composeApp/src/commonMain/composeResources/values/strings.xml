@@ -165,6 +165,9 @@
     <string name="settings_touch_title">Music Control</string>
     <string name="settings_touch_desc">Double tap: Play/Pause\nSwipe: Volume (Up/Down), Skip (Left/Right)\n\n* This feature works when touch operation is enabled in your watch\'s PebbleOS settings. You can use this switch on your phone to temporarily block music commands from the watch.</string>
     <string name="settings_touch_note">Note: Only available on touch-compatible models (Pebble Time 2 / Round 2)</string>
+    <string name="settings_music_swipe_swap_title">Swap Next / Previous Swipe</string>
+    <string name="settings_music_swipe_swap_desc_normal">Swipe left: Next / Swipe right: Previous</string>
+    <string name="settings_music_swipe_swap_desc_inverted">Swipe right: Next / Swipe left: Previous</string>
 
     <string name="settings_category_longpress">Button Operation (Long Press)</string>
     <string name="settings_category_external">External Integration</string>
@@ -315,6 +318,7 @@
     <string name="settings_mid_item_cal">Calories Burned</string>
     <string name="settings_mid_item_avg_pace">Average Pace (Overall)</string>
     <string name="settings_mid_item_speed">Current Speed</string>
+    <string name="settings_mid_item_avg_speed">Average Speed (Overall)</string>
     <string name="settings_mid_item_clock">Current Clock</string>
     <string name="settings_mid_item_gain">Elevation Gain</string>
     <string name="settings_mid_item_cadence">Cadence (SPM / RPM)</string>
@@ -367,7 +371,7 @@
     <string name="settings_hr_interval_30s">30 seconds</string>
     <string name="settings_hr_interval_1m">1 minute</string>
     <string name="settings_hr_interval_5m">5 minutes</string>
-    <string name="settings_hr_desc">Note: Only for models with heart rate monitors (Pebble 2 HR / Time 2).\n\n- Stable Mode: Uses optimized values from PebbleOS. Reliable but with slight lag.\n- Fast Mode: Uses raw sensor data with 5-second smoothing on Android. Highly responsive but more sensitive to fit and movement noise.</string>
+    <string name="settings_hr_desc">Note: Only for models with heart rate monitors (Pebble 2 HR / Time 2).\n\n- Stable Mode: Uses optimized values from PebbleOS. Reliable but with slight lag.\n- Fast Mode: Uses raw sensor data with 5-second smoothing on Android. Highly responsive but more sensitive to fit and movement noise.\n- Offline Mode: Automatically uses the last setting synced from Android, and restores PebbleOS default sampling when paused or finished.</string>
     <string name="settings_auto_export_folder_open">Open Folder</string>
 
     <string name="ok_button">OK</string>
@@ -499,4 +503,26 @@
     <string name="settings_unit_wind_label">Wind Speed</string>
     <string name="watch_battery_low_title">Watch battery low: %1$d%</string>
     <string name="watch_battery_low_desc">Heart rate can stop during your workout if the watch runs flat. Charge it first if you can.</string>
+    <string name="settings_ble_show_all_devices">Show all BLE devices (if sensor not found)</string>
+    <string name="settings_profile_auto_pause_title">Auto-Pause</string>
+    <string name="settings_profile_auto_pause_desc">Pause automatically when completely stopped and resume when moving again</string>
+    <string name="settings_profile_auto_pause_sensor_desc">Works when a BLE speed sensor is connected</string>
+    <string name="settings_profile_auto_pause_unavailable_desc">Available for GPS workouts and Indoor Cycling</string>
+    <string name="status_auto_paused">AUTO PAUSED</string>
+    <string name="settings_notif_pause_move_reminder_title">Resume Reminder While Paused</string>
+    <string name="settings_notif_pause_move_reminder_desc">Notify on watch if you move 30m+ (3+ km/h) while manually paused (up to 2 times)</string>
+    <string name="history_route_discrepancy_cd">Route distance mismatch</string>
+    <string name="detail_route_repair_title">Route distance mismatch detected</string>
+    <string name="detail_route_repair_desc">Recorded: %1$s / Route track: %2$s. Past GPS jitter makes map markers, splits, and GPX/FIT exports report a longer distance.</string>
+    <string name="detail_route_repair_preview_btn">Preview Repair</string>
+    <string name="detail_route_repair_preview_title">Repair Preview</string>
+    <string name="detail_route_repair_preview_desc">Route track: %1$s → %2$s (Recorded: %3$s). Check the map and splits before saving. Saving overwrites the original route coordinates and cannot be undone.</string>
+    <string name="detail_route_repair_apply_btn">Save Repaired Route</string>
+    <string name="detail_route_repair_cancel_btn">Cancel</string>
+    <string name="detail_route_repair_sync_dialog_title">Route Repair Saved</string>
+    <string name="detail_route_repair_sync_dialog_desc">Choose whether to also update linked external data with the repaired route:</string>
+    <string name="detail_route_repair_sync_hc_option">Already synced to Health Connect. Update this workout in Health Connect.</string>
+    <string name="detail_route_repair_sync_auto_export_option">Auto-export is configured. Export the repaired file(s) to the configured folder.</string>
+    <string name="detail_route_repair_sync_confirm_btn">Update Selected</string>
+    <string name="detail_route_repair_sync_skip_btn">Skip</string>
 </resources>

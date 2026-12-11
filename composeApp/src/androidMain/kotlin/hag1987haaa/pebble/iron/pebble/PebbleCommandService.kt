@@ -142,6 +142,40 @@ class PebbleCommandService : BasePebbleListenerService() {
             }
         }
 
+        // Mid-workout offline attach probe (ACTIVE/PAUSED): wake TrackingService and attach mid-session
+        if (offlineSessionMeta != null && !offlineSessionMeta.isFinished &&
+            (offlineSessionMeta.sessionState == hag1987haaa.pebble.iron.domain.tracker.PebbleOfflineSessionMeta.STATE_ACTIVE ||
+                offlineSessionMeta.sessionState == hag1987haaa.pebble.iron.domain.tracker.PebbleOfflineSessionMeta.STATE_PAUSED)
+        ) {
+            val status = engine.statistics.value.status
+            if (status == RunStatus.IDLE || status == RunStatus.RESULT) {
+                val attachIntent = Intent(this, hag1987haaa.pebble.iron.service.TrackingService::class.java).apply {
+                    action = "ATTACH_OFFLINE"
+                    putExtra("activity_type_id", offlineSessionMeta.activityTypeId)
+                    putExtra("start_epoch_sec", offlineSessionMeta.startEpochSeconds)
+                    putExtra("active_duration_sec", offlineSessionMeta.activeDurationSeconds)
+                    putExtra(
+                        "is_paused",
+                        offlineSessionMeta.sessionState == hag1987haaa.pebble.iron.domain.tracker.PebbleOfflineSessionMeta.STATE_PAUSED
+                    )
+                    putExtra("total_steps", offlineSessionMeta.totalSteps)
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(attachIntent)
+                    } else {
+                        startService(attachIntent)
+                    }
+                } catch (e: Exception) {
+                    Log.w("PebbleCommand", "Failed to start TrackingService for ATTACH_OFFLINE; posting fallback notification", e)
+                    val fallbackType = WorkoutTypeRegistry.findById(offlineSessionMeta.activityTypeId)?.baseActivityType
+                        ?: ActivityType.entries.getOrNull(offlineSessionMeta.activityTypeId)
+                        ?: ActivityType.RUNNING
+                    hag1987haaa.pebble.iron.util.WorkoutNotificationHelper.notifyTapToEnableGps(applicationContext, fallbackType)
+                }
+            }
+        }
+
         // Heart Rate (10007 or 100) - legacy compatibility
         (data[KEY_HR] ?: data[100u])?.let { parsePebbleItemToInt(it) }?.let { hr ->
             Log.i("PebbleCommand", "Data: Heart Rate ($hr)")
@@ -208,9 +242,15 @@ class PebbleCommandService : BasePebbleListenerService() {
         if (!handledByEvent) {
             // メディアコマンド (10008)
             data[KEY_MEDIA_CMD]?.let { parsePebbleItemToInt(it) }?.let { mediaCmd ->
-                if (KmpDependencies.appSettings.isMusicControlEnabled) {
-                    Log.i("PebbleCommand", "Media Command Received: $mediaCmd")
-                    sendMediaKey(mediaCmd)
+                val settings = KmpDependencies.appSettings
+                if (settings.isMusicControlEnabled) {
+                    val resolvedCmd = when {
+                        settings.isMusicSwipeInverted && mediaCmd == 2 -> 3
+                        settings.isMusicSwipeInverted && mediaCmd == 3 -> 2
+                        else -> mediaCmd
+                    }
+                    Log.i("PebbleCommand", "Media Command Received: $mediaCmd (resolved=$resolvedCmd)")
+                    sendMediaKey(resolvedCmd)
                 }
             }
 
@@ -255,12 +295,14 @@ class PebbleCommandService : BasePebbleListenerService() {
 
         if (absDx >= SWIPE_THRESHOLD || absDy >= SWIPE_THRESHOLD) {
             if (absDx > absDy) {
-                if (dx > 0) {
-                    Log.i("PebbleCommand", "Touch Swipe interpreted as PREV (dx=$dx)")
-                    sendMediaKey(3) // Prev
-                } else {
-                    Log.i("PebbleCommand", "Touch Swipe interpreted as NEXT (dx=$dx)")
+                val invert = settings.isMusicSwipeInverted
+                val isNext = if (invert) dx > 0 else dx < 0
+                if (isNext) {
+                    Log.i("PebbleCommand", "Touch Swipe interpreted as NEXT (dx=$dx, inverted=$invert)")
                     sendMediaKey(2) // Next
+                } else {
+                    Log.i("PebbleCommand", "Touch Swipe interpreted as PREV (dx=$dx, inverted=$invert)")
+                    sendMediaKey(3) // Prev
                 }
             } else {
                 if (dy > 0) {
@@ -323,8 +365,8 @@ class PebbleCommandService : BasePebbleListenerService() {
             AppEventID.EVENT_BUTTON_DOWN_LONG -> handleLegacyCommand(52)
             
             AppEventID.EVENT_TOUCH_DOUBLE_TAP -> sendMediaKey(1) // Play/Pause
-            AppEventID.EVENT_TOUCH_SWIPE_LEFT -> sendMediaKey(2)  // Next
-            AppEventID.EVENT_TOUCH_SWIPE_RIGHT -> sendMediaKey(3) // Prev
+            AppEventID.EVENT_TOUCH_SWIPE_LEFT -> sendMediaKey(if (KmpDependencies.appSettings.isMusicSwipeInverted) 3 else 2)
+            AppEventID.EVENT_TOUCH_SWIPE_RIGHT -> sendMediaKey(if (KmpDependencies.appSettings.isMusicSwipeInverted) 2 else 3)
             AppEventID.EVENT_TOUCH_SWIPE_UP -> sendMediaKey(4)    // Vol Up
             AppEventID.EVENT_TOUCH_SWIPE_DOWN -> sendMediaKey(5)  // Vol Down
             else -> {}

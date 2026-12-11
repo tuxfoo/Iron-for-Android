@@ -165,6 +165,9 @@
     <string name="settings_touch_title">ミュージックコントロール</string>
     <string name="settings_touch_desc">画面ダブルタップ：再生/停止\nスワイプ：音量（上下）、曲送り（左右）\n\n※この機能は、ウォッチ側のPebbleOS設定でタッチ操作が有効な場合に動作します。スマホ側のこのスイッチをオフにすることで、ウォッチからのミュージック操作を一時的に遮断できます。</string>
     <string name="settings_touch_note">※この機能はタッチスクリーン対応モデル（Pebble Time 2 / Round 2）でのみ有効です</string>
+    <string name="settings_music_swipe_swap_title">曲送り・曲戻しの左右反転</string>
+    <string name="settings_music_swipe_swap_desc_normal">左スワイプ: 次の曲 / 右スワイプ: 前の曲</string>
+    <string name="settings_music_swipe_swap_desc_inverted">右スワイプ: 次の曲 / 左スワイプ: 前の曲</string>
 
     <string name="settings_category_longpress">ボタン操作（長押し）</string>
     <string name="settings_category_external">外部連携</string>
@@ -315,6 +318,7 @@
     <string name="settings_mid_item_cal">消費カロリー</string>
     <string name="settings_mid_item_avg_pace">平均ペース (全体)</string>
     <string name="settings_mid_item_speed">現在速度</string>
+    <string name="settings_mid_item_avg_speed">平均速度 (全体)</string>
     <string name="settings_mid_item_clock">現在時刻</string>
     <string name="settings_mid_item_gain">獲得標高 (累積上昇)</string>
     <string name="settings_mid_item_cadence">ケイデンス (SPM / RPM)</string>
@@ -367,7 +371,7 @@
     <string name="settings_hr_interval_30s">30秒</string>
     <string name="settings_hr_interval_1m">1分</string>
     <string name="settings_hr_interval_5m">5分</string>
-    <string name="settings_hr_desc">※心拍計搭載モデル（Pebble 2 HR / Time 2）専用の設定です。\n\n・安定モード：PebbleOSによる最適化済みの値を使用します。ラグはありますが数値は安定しています。\n・高速モード：センサーの生値を直接取得し、スマホ側で5秒間の移動平均をかけて表示します。反応は早いですが、装着状態によりノイズが乗りやすくなります。</string>
+    <string name="settings_hr_desc">※心拍計搭載モデル（Pebble 2 HR / Time 2）専用の設定です。\n\n・安定モード：PebbleOSによる最適化済みの値を使用します。ラグはありますが数値は安定しています。\n・高速モード：センサーの生値を直接取得し、スマホ側で5秒間の移動平均をかけて表示します。反応は早いですが、装着状態によりノイズが乗りやすくなります。\n・オフライン稼働時：直前にAndroidと同期された設定値を自動で引き継ぎ、ワークアウト一時停止・終了時はPebbleOSのデフォルト周期へ自動で戻ります。</string>
     <string name="settings_auto_export_folder_open">フォルダを開く</string>
 
     <string name="ok_button">OK</string>
@@ -499,4 +503,26 @@
     <string name="settings_unit_wind_label">風速</string>
     <string name="watch_battery_low_title">ウォッチのバッテリー残量が少なくなっています: %1$d%</string>
     <string name="watch_battery_low_desc">ワークアウト中にバッテリーが切れると心拍数の記録が止まります。可能であれば先に充電してください。</string>
+    <string name="settings_ble_show_all_devices">すべてのBLEデバイスを表示（見つからない場合）</string>
+    <string name="settings_profile_auto_pause_title">オートポーズ</string>
+    <string name="settings_profile_auto_pause_desc">完全に停止すると自動で一時停止し、動き出すと自動で再開します</string>
+    <string name="settings_profile_auto_pause_sensor_desc">BLEスピードセンサー接続時に動作します</string>
+    <string name="settings_profile_auto_pause_unavailable_desc">GPSワークアウトおよびインドアサイクリングで利用できます</string>
+    <string name="status_auto_paused">オートポーズ中</string>
+    <string name="settings_notif_pause_move_reminder_title">一時停止中の移動リマインド</string>
+    <string name="settings_notif_pause_move_reminder_desc">マニュアルポーズ中に30m以上（3km/h以上）移動したとき、ウォッチへ再開リマインドを通知します（最大2回）</string>
+    <string name="history_route_discrepancy_cd">ルート距離の乖離あり</string>
+    <string name="detail_route_repair_title">ルート距離の乖離を検出しました</string>
+    <string name="detail_route_repair_desc">記録距離: %1$s / ルート積算: %2$s。過去のGPSノイズにより、マップのマーカー・スプリット・GPX/FITエクスポートの距離が実際より長く計算されています。</string>
+    <string name="detail_route_repair_preview_btn">修復をプレビュー</string>
+    <string name="detail_route_repair_preview_title">修復プレビュー中</string>
+    <string name="detail_route_repair_preview_desc">ルート積算: %1$s → %2$s（記録距離: %3$s）。マップやスプリットを確認してください。保存すると元の座標が上書きされ、元に戻せません。</string>
+    <string name="detail_route_repair_apply_btn">この内容で保存</string>
+    <string name="detail_route_repair_cancel_btn">元に戻す</string>
+    <string name="detail_route_repair_sync_dialog_title">ルートの修復を保存しました</string>
+    <string name="detail_route_repair_sync_dialog_desc">外部連携データにも修復後のルートを反映しますか？</string>
+    <string name="detail_route_repair_sync_hc_option">ヘルス・コネクトに連携済みです。このデータを更新する</string>
+    <string name="detail_route_repair_sync_auto_export_option">自動エクスポートが設定されています。修復後のファイルを出力する</string>
+    <string name="detail_route_repair_sync_confirm_btn">選択した項目を実行</string>
+    <string name="detail_route_repair_sync_skip_btn">スキップ</string>
 </resources>

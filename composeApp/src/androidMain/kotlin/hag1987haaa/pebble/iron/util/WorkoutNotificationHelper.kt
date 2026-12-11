@@ -76,7 +76,7 @@ object WorkoutNotificationHelper {
             )
 
             val notification = NotificationCompat.Builder(appContext, SUMMARY_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setSmallIcon(R.drawable.ic_stat_iron)
                 .setContentTitle(title)
                 .setContentText(contentText)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
@@ -90,6 +90,48 @@ object WorkoutNotificationHelper {
             manager.notify(notifId, notification)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to post workout summary notification", e)
+        }
+    }
+
+    /**
+     * Fallback notification when Android 14+ blocks background ForegroundService (location) start
+     * during mid-workout Bluetooth reconnect. Pebble continues recording offline safely.
+     */
+    fun notifyTapToEnableGps(context: Context, activityType: hag1987haaa.pebble.iron.domain.model.ActivityType) {
+        try {
+            val appContext = context.applicationContext
+            val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                SUMMARY_CHANNEL_ID,
+                appContext.getString(R.string.notif_summary_channel_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            )
+            manager.createNotificationChannel(channel)
+
+            val label = WorkoutTypeRegistry.getDefinition(activityType).displayName
+            val launchIntent = Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                appContext,
+                SUMMARY_NOTIFICATION_BASE_ID + 999,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val notification = NotificationCompat.Builder(appContext, SUMMARY_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_iron)
+                .setContentTitle(appContext.getString(R.string.notif_tap_enable_gps_title))
+                .setContentText(appContext.getString(R.string.notif_tap_enable_gps_body, label))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            manager.notify(SUMMARY_NOTIFICATION_BASE_ID + 999, notification)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to post tap-to-enable-GPS notification", e)
         }
     }
 

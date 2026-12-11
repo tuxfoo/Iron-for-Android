@@ -16,6 +16,7 @@ import kotlinx.datetime.yearsUntil
 
 class AppSettings {
     var isMusicControlEnabled: Boolean = false
+    var isMusicSwipeInverted: Boolean = false
     var isTouchControlEnabled: Boolean = false
     private val _isMapSwipePanEnabled = MutableStateFlow(value = true)
     val isMapSwipePanEnabledFlow: StateFlow<Boolean> = _isMapSwipePanEnabled.asStateFlow()
@@ -93,6 +94,41 @@ class AppSettings {
         newMap[type.name] = enabled
         activityHrZoneEnabled = newMap
     }
+
+    // オートポーズ設定（種別ごと、全種別デフォルト OFF）
+    private val defaultAutoPauseEnabled: Map<String, Boolean> = ActivityType.entries.associate {
+        it.name to false
+    }
+
+    private val _activityAutoPauseEnabled = MutableStateFlow<Map<String, Boolean>>(defaultAutoPauseEnabled)
+    val activityAutoPauseEnabledFlow: StateFlow<Map<String, Boolean>> = _activityAutoPauseEnabled.asStateFlow()
+    var activityAutoPauseEnabled: Map<String, Boolean>
+        get() = _activityAutoPauseEnabled.value
+        set(value) {
+            _activityAutoPauseEnabled.value = value
+            save()
+        }
+
+    fun isAutoPauseEnabled(type: ActivityType): Boolean {
+        if (!WorkoutTypeRegistry.getDefinition(type).supportsAutoPause) return false
+        return activityAutoPauseEnabled[type.name] ?: false
+    }
+
+    fun setAutoPauseEnabled(type: ActivityType, enabled: Boolean) {
+        val newMap = activityAutoPauseEnabled.toMutableMap()
+        newMap[type.name] = enabled
+        activityAutoPauseEnabled = newMap
+    }
+
+    // マニュアルポーズ中に動き出した際のリマインド通知 ("Are you ready? ;-)")
+    private val _isManualPauseMoveReminderEnabled = MutableStateFlow(true)
+    val isManualPauseMoveReminderEnabledFlow: StateFlow<Boolean> = _isManualPauseMoveReminderEnabled.asStateFlow()
+    var isManualPauseMoveReminderEnabled: Boolean
+        get() = _isManualPauseMoveReminderEnabled.value
+        set(value) {
+            _isManualPauseMoveReminderEnabled.value = value
+            save()
+        }
 
     // 下位互換用（1つでも有効なら true、代入時は全種別を一括更新）
     private val _isHrZoneNotificationEnabled = MutableStateFlow(value = false)
@@ -335,7 +371,7 @@ class AppSettings {
 
     /**
      * 中段表示（Mid Data）の設定
-     * 0: Pace, 1: Distance, 2: Steps, 3: Altitude, 4: HR, 5: Calories, 7: Avg Pace, 8: Speed, 9: Clock, 10: Gain, 11: Cadence, 99: Cockpit
+     * 0: Pace, 1: Distance, 2: Steps, 3: Altitude, 4: HR, 5: Calories, 7: Avg Pace, 8: Current Speed, 9: Clock, 10: Gain, 11: Cadence, 25: Avg Speed, 99: Cockpit
      */
     companion object {
         fun getDefaultMidTypes(activityType: ActivityType): List<Int> {

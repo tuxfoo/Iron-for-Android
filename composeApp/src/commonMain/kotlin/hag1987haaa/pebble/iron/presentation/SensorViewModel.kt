@@ -50,7 +50,9 @@ class SensorViewModel(
 
     fun startFitnessScan() {
         stopScan()
-        bleScanner.startScan() // 全スポーツセンサーUUIDでスキャン
+        // OS側のスキャン回数制限（30秒5回）を避けるため、常に1回の広域スキャンを実行し、
+        // 「すべてのBLE機器を表示」トグルはUI側のフィルタ切替のみで即時反映させる。
+        bleScanner.startScanAll()
     }
 
     fun stopScan() {
