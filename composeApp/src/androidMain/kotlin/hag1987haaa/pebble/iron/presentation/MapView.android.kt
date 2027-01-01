@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import hag1987haaa.pebble.iron.domain.model.LocationPoint
 import hag1987haaa.pebble.iron.domain.model.hasValidGpsCoordinate
+import hag1987haaa.pebble.iron.util.VoiceNotePin
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.BoundingBox
@@ -38,7 +39,12 @@ actual fun PlatformMapView(
     selectedIndex: Int?,
     zoomToTrackKey: Int,
     mapRotation: Float,
+    bottomOverlayFraction: Float,
+    notePins: List<VoiceNotePin>,
+    onNotePinClick: (VoiceNotePin) -> Unit,
+    numberMarkers: List<MapNumberMarker>?,
 ) {
+    val latestOnNotePinClick by rememberUpdatedState(onNotePinClick)
     val context = LocalContext.current
     val mapView = remember {
         MapView(context).apply {
@@ -71,12 +77,31 @@ actual fun PlatformMapView(
     val validPoints = remember(points) { points.filter { it.hasValidGpsCoordinate() } }
 
     // ズーム要求の監視
-    LaunchedEffect(zoomToTrackKey, validPoints) {
+    LaunchedEffect(zoomToTrackKey, validPoints, bottomOverlayFraction) {
         if (validPoints.isNotEmpty()) {
             try {
                 val geoPoints = validPoints.map { GeoPoint(it.latitude, it.longitude) }
-                val boundingBox = BoundingBox.fromGeoPoints(geoPoints)
-                mapView.zoomToBoundingBox(boundingBox, true, 120)
+                val rawBox = BoundingBox.fromGeoPoints(geoPoints)
+                val f = bottomOverlayFraction.coerceIn(0f, 0.6f)
+                val boundingBox = if (f > 0f) {
+                    val latSpan = (rawBox.latNorth - rawBox.latSouth).coerceAtLeast(0.0005)
+                    val extraSouth = latSpan * (f / (1f - f))
+                    val extraNorth = latSpan * 0.06
+                    BoundingBox(
+                        (rawBox.latNorth + extraNorth).coerceAtMost(85.0),
+                        rawBox.lonEast,
+                        (rawBox.latSouth - extraSouth).coerceAtLeast(-85.0),
+                        rawBox.lonWest
+                    )
+                } else {
+                    rawBox
+                }
+                val paddingPx = if (f > 0f) 90 else 120
+                mapView.post {
+                    try {
+                        mapView.zoomToBoundingBox(boundingBox, true, paddingPx)
+                    } catch (_: Exception) {}
+                }
             } catch (_: Exception) {}
         }
     }
@@ -259,7 +284,21 @@ actual fun PlatformMapView(
                 }
 
                 // 3. ラップマーカー（総距離に応じて間隔を自動調整し、過剰なマーカー生成によるクラッシュ・負荷を防ぐ）
-                if (view.repository != null) {
+                if (numberMarkers != null && view.repository != null) {
+                    // Caller-supplied markers (e.g. ski runs) in place of distance laps.
+                    try {
+                        numberMarkers.forEach { m ->
+                            view.overlays.add(Marker(view).apply {
+                                position = GeoPoint(m.latitude, m.longitude)
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                icon = createRunNumberIcon(view.context, m.number)
+                                title = m.title
+                            })
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("MapView", "Failed to add number markers", e)
+                    }
+                } else if (view.repository != null) {
                     try {
                         // まず総距離を概算
                         var totalDistance = 0.0
@@ -272,12 +311,18 @@ actual fun PlatformMapView(
                             }
                         }
 
-                        val lapStep = when {
-                            totalDistance > 150_000.0 -> 10_000.0 // 150km超: 10kmごと
-                            totalDistance > 60_000.0 -> 5_000.0   // 60km超: 5kmごと
-                            totalDistance > 25_000.0 -> 2_000.0   // 25km超: 2kmごと
-                            else -> 1_000.0                       // 通常: 1kmごと
+                        // 単位設定に合わせて km またはマイルごとにマーカーを置く
+                        val isMetric = hag1987haaa.pebble.iron.KmpDependencies.appSettings.isMetric
+                        val unitMeters = if (isMetric) 1_000.0 else 1_609.344
+                        val unitLabel = if (isMetric) "km" else "mi"
+                        val totalUnits = totalDistance / unitMeters
+                        val lapStepUnits = when {
+                            totalUnits > 150.0 -> 10 // 150km/mi超: 10ごと
+                            totalUnits > 60.0 -> 5   // 60km/mi超: 5ごと
+                            totalUnits > 25.0 -> 2   // 25km/mi超: 2ごと
+                            else -> 1                // 通常: 1ごと
                         }
+                        val lapStep = lapStepUnits * unitMeters
 
                         var accumulatedDistance = 0.0
                         var nextLapDistance = lapStep
@@ -293,12 +338,12 @@ actual fun PlatformMapView(
                                     val curGeo = GeoPoint(pt.latitude, pt.longitude)
                                     accumulatedDistance += prevGeo.distanceToAsDouble(curGeo)
                                     if (accumulatedDistance >= nextLapDistance) {
-                                        val lapKm = (nextLapDistance / 1000.0).roundToInt()
+                                        val lapNumber = (nextLapDistance / unitMeters).roundToInt()
                                         view.overlays.add(Marker(view).apply {
                                             position = curGeo
                                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                            icon = createNumberIcon(view.context, lapKm)
-                                            title = "$lapKm km"
+                                            icon = createNumberIcon(view.context, lapNumber)
+                                            title = "$lapNumber $unitLabel"
                                         })
                                         nextLapDistance += lapStep
                                     }
@@ -307,6 +352,27 @@ actual fun PlatformMapView(
                         }
                     } catch (e: Exception) {
                         android.util.Log.w("MapView", "Failed to add lap markers", e)
+                    }
+                }
+
+                // 4. 音声メモピン（吹き出し風マーカー、タップで詳細＋外部マップ起動）
+                if (notePins.isNotEmpty() && view.repository != null) {
+                    try {
+                        notePins.forEach { pin ->
+                            view.overlays.add(Marker(view).apply {
+                                position = GeoPoint(pin.latitude, pin.longitude)
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                icon = createNotePinIcon(view.context, pin.index)
+                                title = pin.header
+                                snippet = pin.text
+                                setOnMarkerClickListener { _, _ ->
+                                    latestOnNotePinClick(pin)
+                                    true
+                                }
+                            })
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("MapView", "Failed to add voice note pins", e)
                     }
                 }
             }
@@ -409,6 +475,31 @@ private fun createPointIcon(context: Context, color: Int): BitmapDrawable {
     return BitmapDrawable(context.resources, bitmap)
 }
 
+/** Filled blue disc with a white number: a run, told apart from the white distance markers. */
+private fun createRunNumberIcon(context: Context, number: Int): BitmapDrawable {
+    val size = 60
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.drawCircle(size / 2f, size / 2f, size / 2f, Paint().apply {
+        color = Color.WHITE
+        isAntiAlias = true
+    })
+    canvas.drawCircle(size / 2f, size / 2f, size / 2f - 4f, Paint().apply {
+        color = Color.rgb(0x15, 0x65, 0xC0)
+        isAntiAlias = true
+    })
+    val textPaint = Paint().apply {
+        color = Color.WHITE
+        isAntiAlias = true
+        textSize = if (number >= 10) 26f else 32f
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+    val textY = (size / 2f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
+    canvas.drawText(number.toString(), size / 2f, textY, textPaint)
+    return BitmapDrawable(context.resources, bitmap)
+}
+
 private fun createNumberIcon(context: Context, number: Int): BitmapDrawable {
     val size = 60
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -440,5 +531,52 @@ private fun createNumberIcon(context: Context, number: Int): BitmapDrawable {
     val textY = (size / 2f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
     canvas.drawText(number.toString(), size / 2f, textY, textPaint)
     
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun createNotePinIcon(context: Context, index: Int): BitmapDrawable {
+    val w = 72
+    val h = 84
+    val bubbleH = 60f
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val fillPaint = Paint().apply {
+        color = Color.rgb(103, 80, 164) // Material3 deep purple accent
+        isAntiAlias = true
+        style = Paint.Style.FILL
+    }
+    val strokePaint = Paint().apply {
+        color = Color.WHITE
+        isAntiAlias = true
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+
+    val rect = android.graphics.RectF(4f, 4f, w - 4f, bubbleH)
+    canvas.drawRoundRect(rect, 18f, 18f, fillPaint)
+    canvas.drawRoundRect(rect, 18f, 18f, strokePaint)
+
+    // Speech bubble pointer tail at the bottom center
+    val tailPath = android.graphics.Path().apply {
+        moveTo(w / 2f - 10f, bubbleH - 2f)
+        lineTo(w / 2f, h - 4f)
+        lineTo(w / 2f + 10f, bubbleH - 2f)
+        close()
+    }
+    canvas.drawPath(tailPath, fillPaint)
+    canvas.drawLine(w / 2f - 10f, bubbleH, w / 2f, h - 4f, strokePaint)
+    canvas.drawLine(w / 2f + 10f, bubbleH, w / 2f, h - 4f, strokePaint)
+
+    val textPaint = Paint().apply {
+        color = Color.WHITE
+        isAntiAlias = true
+        textSize = 28f
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+    val textY = ((4f + bubbleH) / 2f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
+    canvas.drawText("#$index", w / 2f, textY, textPaint)
+
     return BitmapDrawable(context.resources, bitmap)
 }

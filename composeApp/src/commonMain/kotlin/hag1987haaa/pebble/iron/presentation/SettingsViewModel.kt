@@ -6,6 +6,7 @@ import hag1987haaa.pebble.iron.domain.settings.AppSettings
 import hag1987haaa.pebble.iron.domain.settings.MapColorPreset
 import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.settings.LongPressMode
+import hag1987haaa.pebble.iron.domain.settings.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,18 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
 
     private val _downLongPressMode = MutableStateFlow(settings.downLongPressMode)
     val downLongPressMode: StateFlow<LongPressMode> = _downLongPressMode.asStateFlow()
+
+    private val _voiceMemoIncludeClockTime = MutableStateFlow(settings.voiceMemoIncludeClockTime)
+    val voiceMemoIncludeClockTime: StateFlow<Boolean> = _voiceMemoIncludeClockTime.asStateFlow()
+
+    private val _voiceMemoIncludeElapsedTime = MutableStateFlow(settings.voiceMemoIncludeElapsedTime)
+    val voiceMemoIncludeElapsedTime: StateFlow<Boolean> = _voiceMemoIncludeElapsedTime.asStateFlow()
+
+    private val _voiceMemoIncludeDistance = MutableStateFlow(settings.voiceMemoIncludeDistance)
+    val voiceMemoIncludeDistance: StateFlow<Boolean> = _voiceMemoIncludeDistance.asStateFlow()
+
+    private val _isVoiceMemoNotificationEnabled = MutableStateFlow(settings.isVoiceMemoNotificationEnabled)
+    val isVoiceMemoNotificationEnabled: StateFlow<Boolean> = _isVoiceMemoNotificationEnabled.asStateFlow()
 
     private val _isAutomationEnabled = MutableStateFlow(settings.isAutomationEnabled)
     val isAutomationEnabled: StateFlow<Boolean> = _isAutomationEnabled.asStateFlow()
@@ -84,6 +97,9 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
 
     private val _isMetric = MutableStateFlow(settings.isMetric)
     val isMetric: StateFlow<Boolean> = _isMetric.asStateFlow()
+
+    val themeMode: StateFlow<ThemeMode> = settings.themeModeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), settings.themeMode)
 
     private val _bodyUnit = MutableStateFlow(settings.bodyUnit)
     val bodyUnit: StateFlow<hag1987haaa.pebble.iron.domain.settings.BodyUnit> = _bodyUnit.asStateFlow()
@@ -225,8 +241,101 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     val isPrivacyMapModeEnabled: StateFlow<Boolean> = settings.isPrivacyMapModeEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), settings.isPrivacyMapModeEnabled)
 
+    val isOsmPisteLookupEnabled: StateFlow<Boolean> = settings.isOsmPisteLookupEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), settings.isOsmPisteLookupEnabled)
+
+    val isSkiRunNotificationEnabled: StateFlow<Boolean> = settings.isSkiRunNotificationEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), settings.isSkiRunNotificationEnabled)
+
     val pebblePlatform: StateFlow<String?> = settings.pebblePlatformFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), settings.pebblePlatform)
+
+    val cockpitSlots: StateFlow<List<Int>> = settings.cockpitSlotsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), settings.cockpitSlots)
+
+    init {
+        viewModelScope.launch {
+            var initialized = false
+            settings.settingsRevisionFlow.collect {
+                if (initialized) {
+                    syncFromSettings()
+                }
+                initialized = true
+            }
+        }
+    }
+
+    fun syncFromSettings() {
+        _isMusicControlEnabled.value = settings.isMusicControlEnabled
+        _isMusicSwipeInverted.value = settings.isMusicSwipeInverted
+        _isLongPressEnabled.value = settings.isLongPressEnabled
+        _upLongPressMode.value = settings.upLongPressMode
+        _selectLongPressMode.value = settings.selectLongPressMode
+        _downLongPressMode.value = settings.downLongPressMode
+        _voiceMemoIncludeClockTime.value = settings.voiceMemoIncludeClockTime
+        _voiceMemoIncludeElapsedTime.value = settings.voiceMemoIncludeElapsedTime
+        _voiceMemoIncludeDistance.value = settings.voiceMemoIncludeDistance
+        _isVoiceMemoNotificationEnabled.value = settings.isVoiceMemoNotificationEnabled
+        _isAutomationEnabled.value = settings.isAutomationEnabled
+        _isCommand50Enabled.value = settings.isCommand50Enabled
+        _isCommand51Enabled.value = settings.isCommand51Enabled
+        _isCommand52Enabled.value = settings.isCommand52Enabled
+        _userWeight.value = settings.userWeightKg
+        _userHeightCm.value = settings.userHeightCm
+        _userBodyFatPct.value = settings.userBodyFatPct
+        _userRestingHr.value = settings.userRestingHr
+        _userBmr.value = settings.userBmrKcalPerDay
+        _userSex.value = settings.userSex
+        _userBirthDate.value = settings.userBirthDate
+        _enabledGraphTypes.value = settings.enabledGraphTypes
+        _enabledMidTypes.value = settings.enabledMidTypes
+        _enabledLowerTypes.value = settings.enabledLowerTypes
+        _isMetric.value = settings.isMetric
+        _bodyUnit.value = settings.bodyUnit
+        _temperatureUnit.value = settings.temperatureUnit
+        _windSpeedUnit.value = settings.windSpeedUnit
+        _notifDistanceStep.value = settings.notificationDistanceStep
+        _mapAutoCloseTimeoutSeconds.value = settings.mapAutoCloseTimeoutSeconds
+        _isMapSwipePanEnabled.value = settings.isMapSwipePanEnabled
+        _isMapHeadingUp.value = settings.isMapHeadingUp
+        _isAutoShowMapOnReadyEnabled.value = settings.isAutoShowMapOnReadyEnabled
+        _isNotificationVibrationEnabled.value = settings.isNotificationVibrationEnabled
+        _autoShowMapAfterNotificationSeconds.value = settings.autoShowMapAfterNotificationSeconds
+        _notifTime.value = settings.notificationTimeSeconds
+        _isAutoLaunchDistEnabled.value = settings.isAutoLaunchOnDistanceNotificationEnabled
+        _isAutoLaunchTimeEnabled.value = settings.isAutoLaunchOnTimeNotificationEnabled
+        _isAutoExportTcxEnabled.value = settings.isAutoExportTcxEnabled
+        _isAutoExportGpxEnabled.value = settings.isAutoExportGpxEnabled
+        _isAutoExportFitEnabled.value = settings.isAutoExportFitEnabled
+        _autoExportTcxUri.value = settings.autoExportTcxUri
+        _autoExportGpxUri.value = settings.autoExportGpxUri
+        _autoExportFitUri.value = settings.autoExportFitUri
+        _hrSamplingInterval.value = settings.hrSamplingInterval
+        _preferBleHeartRate.value = settings.preferBleHeartRate
+        _wheelCircumferenceMm.value = settings.wheelCircumferenceMm
+    }
+
+    fun updateCockpitSlot(index: Int, slotId: Int) {
+        settings.setCockpitSlot(index, slotId)
+        hag1987haaa.pebble.iron.KmpDependencies.trackerEngine.triggerStatisticsUpdate()
+    }
+
+    fun resetCockpitSlots() {
+        settings.resetCockpitSlots()
+        hag1987haaa.pebble.iron.KmpDependencies.trackerEngine.triggerStatisticsUpdate()
+    }
+
+    val activityCockpitSlots: StateFlow<Map<String, List<Int>>> = settings.activityCockpitSlotsFlow
+
+    fun updateCockpitSlot(activityType: ActivityType, index: Int, slotId: Int) {
+        settings.setCockpitSlot(activityType, index, slotId)
+        hag1987haaa.pebble.iron.KmpDependencies.trackerEngine.triggerStatisticsUpdate()
+    }
+
+    fun clearCockpitSlots(activityType: ActivityType) {
+        settings.clearCockpitSlots(activityType)
+        hag1987haaa.pebble.iron.KmpDependencies.trackerEngine.triggerStatisticsUpdate()
+    }
 
     fun updateMusicControlEnabled(enabled: Boolean) {
         settings.isMusicControlEnabled = enabled
@@ -264,6 +373,30 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
         settings.save()
     }
 
+    fun updateVoiceMemoIncludeClockTime(include: Boolean) {
+        settings.voiceMemoIncludeClockTime = include
+        _voiceMemoIncludeClockTime.value = include
+        settings.save()
+    }
+
+    fun updateVoiceMemoIncludeElapsedTime(include: Boolean) {
+        settings.voiceMemoIncludeElapsedTime = include
+        _voiceMemoIncludeElapsedTime.value = include
+        settings.save()
+    }
+
+    fun updateVoiceMemoIncludeDistance(include: Boolean) {
+        settings.voiceMemoIncludeDistance = include
+        _voiceMemoIncludeDistance.value = include
+        settings.save()
+    }
+
+    fun updateVoiceMemoNotificationEnabled(enabled: Boolean) {
+        settings.isVoiceMemoNotificationEnabled = enabled
+        _isVoiceMemoNotificationEnabled.value = enabled
+        settings.save()
+    }
+
     fun updateAutomationEnabled(enabled: Boolean) {
         settings.isAutomationEnabled = enabled
         _isAutomationEnabled.value = enabled
@@ -288,9 +421,21 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
         settings.save()
     }
 
+    fun updateThemeMode(mode: ThemeMode) {
+        settings.themeMode = mode
+    }
+
     fun updatePrivacyMapModeEnabled(enabled: Boolean) {
         settings.isPrivacyMapModeEnabled = enabled
         settings.save()
+    }
+
+    fun updateOsmPisteLookupEnabled(enabled: Boolean) {
+        settings.isOsmPisteLookupEnabled = enabled
+    }
+
+    fun updateSkiRunNotificationEnabled(enabled: Boolean) {
+        settings.isSkiRunNotificationEnabled = enabled
     }
 
     fun updateUserWeight(weight: Float) {
@@ -385,6 +530,13 @@ class SettingsViewModel(private val settings: AppSettings) : ViewModel() {
     fun resetEnabledActivityTypes() {
         settings.resetEnabledActivityTypes()
         hag1987haaa.pebble.iron.KmpDependencies.trackerEngine.syncActivitiesToWatch()
+    }
+
+    val weekStartsOnSunday: StateFlow<Boolean> = settings.weekStartsOnSundayFlow
+
+    fun updateWeekStartsOnSunday(sundayFirst: Boolean) {
+        settings.weekStartsOnSunday = sundayFirst
+        settings.save()
     }
 
     fun updateMetric(isMetric: Boolean) {

@@ -12,15 +12,19 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import hag1987haaa.pebble.iron.KmpDependencies
 import hag1987haaa.pebble.iron.Res
 import hag1987haaa.pebble.iron.*
 import hag1987haaa.pebble.iron.domain.settings.BodyUnit
 import hag1987haaa.pebble.iron.domain.settings.LongPressMode
 import hag1987haaa.pebble.iron.domain.settings.TemperatureUnit
+import hag1987haaa.pebble.iron.domain.settings.ThemeMode
 import hag1987haaa.pebble.iron.domain.settings.WindSpeedUnit
 import hag1987haaa.pebble.iron.domain.model.BiologicalSex
 import kotlinx.datetime.Instant
@@ -30,21 +34,26 @@ import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toLocalDateTime
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import org.jetbrains.compose.resources.stringResource
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLicenses: () -> Unit, onShowSimulation: () -> Unit) {
     val userWeight by viewModel.userWeight.collectAsState()
+    val themeMode by viewModel.themeMode.collectAsState()
     val isMetric by viewModel.isMetric.collectAsState()
     val bodyUnit by viewModel.bodyUnit.collectAsState()
     val temperatureUnit by viewModel.temperatureUnit.collectAsState()
     val windSpeedUnit by viewModel.windSpeedUnit.collectAsState()
     val isBodyMetric = bodyUnit == BodyUnit.METRIC
     val isPrivacyMapEnabled by viewModel.isPrivacyMapModeEnabled.collectAsState()
+    val isOsmPisteLookupEnabled by viewModel.isOsmPisteLookupEnabled.collectAsState()
+    val isSkiRunNotificationEnabled by viewModel.isSkiRunNotificationEnabled.collectAsState()
     val isAutoTcx by viewModel.isAutoExportTcxEnabled.collectAsState()
     val isAutoGpx by viewModel.isAutoExportGpxEnabled.collectAsState()
     val isAutoFit by viewModel.isAutoExportFitEnabled.collectAsState()
@@ -75,6 +84,41 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
     val scrollState = rememberScrollState()
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(16.dp)) {
+        // 0. 外観（テーマ）
+        SettingsSectionHeader(stringResource(Res.string.settings_section_appearance))
+        Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(stringResource(Res.string.settings_theme_title))
+                Text(stringResource(Res.string.settings_theme_desc), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                Spacer(Modifier.height(8.dp))
+                val themeOptions = listOf(
+                    ThemeMode.SYSTEM to Res.string.settings_theme_system,
+                    ThemeMode.LIGHT to Res.string.settings_theme_light,
+                    ThemeMode.DARK to Res.string.settings_theme_dark,
+                    ThemeMode.AMOLED to Res.string.settings_theme_amoled,
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    themeOptions.forEachIndexed { index, (mode, label) ->
+                        SegmentedButton(
+                            selected = themeMode == mode,
+                            onClick = { viewModel.updateThemeMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = themeOptions.size),
+                            icon = {},
+                        ) {
+                            Text(
+                                text = stringResource(label),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
         // 1. プロファイル
         SettingsSectionHeader(stringResource(Res.string.settings_section_profile))
         Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
@@ -218,6 +262,23 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
                     )
                 }
                 Spacer(Modifier.height(16.dp))
+                // 週の始まり（履歴カレンダー・週表示）
+                val weekStartsOnSunday by viewModel.weekStartsOnSunday.collectAsState()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(Res.string.settings_week_start_title), modifier = Modifier.weight(1f))
+                    FilterChip(
+                        selected = !weekStartsOnSunday,
+                        onClick = { viewModel.updateWeekStartsOnSunday(false) },
+                        label = { Text(stringResource(Res.string.settings_week_start_monday)) }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    FilterChip(
+                        selected = weekStartsOnSunday,
+                        onClick = { viewModel.updateWeekStartsOnSunday(true) },
+                        label = { Text(stringResource(Res.string.settings_week_start_sunday)) }
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 val distSummary = if (isMetric) "km" else "mi"
                 val bodySummary = if (isBodyMetric) "kg" else "lb"
                 val tempSummary = if (temperatureUnit == TemperatureUnit.CELSIUS) "°C" else "°F"
@@ -363,24 +424,7 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
             }
         }
 
-        // 2. 自動エクスポート
-        Spacer(Modifier.height(24.dp))
-        SettingsSectionHeader(stringResource(Res.string.settings_section_auto_export))
-        Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                ExportToggleRow(stringResource(Res.string.settings_auto_export_fit), isAutoFit, fitUri, { viewModel.updateAutoExportFitEnabled(it) }, { actions.selectAutoExportFolder("fit") }, { actions.openAutoExportFolder("fit") })
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
-                ExportToggleRow(stringResource(Res.string.settings_auto_export_tcx), isAutoTcx, tcxUri, { viewModel.updateAutoExportTcxEnabled(it) }, { actions.selectAutoExportFolder("tcx") }, { actions.openAutoExportFolder("tcx") })
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
-                ExportToggleRow(stringResource(Res.string.settings_auto_export_gpx), isAutoGpx, gpxUri, { viewModel.updateAutoExportGpxEnabled(it) }, { actions.selectAutoExportFolder("gpx") }, { actions.openAutoExportFolder("gpx") })
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(text = stringResource(Res.string.settings_auto_export_strava_note), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(text = stringResource(Res.string.settings_auto_export_indoor_gpx_note), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-            }
-        }
-
-        // 3. プライバシー
+        // 2. プライバシー
         Spacer(Modifier.height(24.dp))
         SettingsSectionHeader(stringResource(Res.string.settings_section_privacy))
         Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
@@ -393,7 +437,30 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
             }
         }
 
-        // 4. 外部連携・自動化
+        // 2b. スキー・スノーボード
+        Spacer(Modifier.height(24.dp))
+        SettingsSectionHeader(stringResource(Res.string.settings_section_ski))
+        Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+            Column {
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(Res.string.settings_ski_run_notif_title))
+                        Text(stringResource(Res.string.settings_ski_run_notif_desc), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Switch(checked = isSkiRunNotificationEnabled, onCheckedChange = { viewModel.updateSkiRunNotificationEnabled(it) })
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(Res.string.settings_ski_osm_title))
+                        Text(stringResource(Res.string.settings_ski_osm_desc), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Switch(checked = isOsmPisteLookupEnabled, onCheckedChange = { viewModel.updateOsmPisteLookupEnabled(it) })
+                }
+            }
+        }
+
+        // 3. 外部連携・自動化
         Spacer(Modifier.height(24.dp))
         SettingsSectionHeader(stringResource(Res.string.settings_section_automation))
         Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
@@ -402,7 +469,7 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
             }
         }
 
-        // 5. マップ管理
+        // 4. マップ管理
         Spacer(Modifier.height(24.dp))
         SettingsSectionHeader(stringResource(Res.string.settings_section_map_management))
         val messenger = KmpDependencies.trackerEngine.pebbleMessenger
@@ -449,13 +516,13 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
                         val sizeMb = cacheSizeBytes.toDouble() / (1024.0 * 1024.0)
                         val sizeStr = if (sizeMb < 0.1) "${cacheSizeBytes / 1024} KB" else "${(sizeMb * 10).toInt() / 10.0} MB"
                         Text(
-                            "オフライン地図キャッシュ (${sizeStr})",
+                            stringResource(Res.string.settings_offline_map_cache_title, sizeStr),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "GPXコース等の周辺地図タイルを端末内に保存し、電波の届かない圏外やオフライン環境でもPebbleに地図を表示します。",
+                            stringResource(Res.string.settings_offline_map_cache_desc),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.outline
                         )
@@ -467,15 +534,17 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
                             cacheSizeBytes = messenger?.getMapTileCacheSizeBytes() ?: 0L
                         }
                     ) {
-                        Text("削除")
+                        Text(stringResource(Res.string.settings_offline_map_cache_clear))
                     }
                 }
             }
         }
 
-        // 7. Data (データ連携)
+        // 5. Data (データ連携・エクスポート・バックアップ)
         Spacer(Modifier.height(24.dp))
         SettingsSectionHeader(stringResource(Res.string.settings_section_data))
+
+        // 5-1. Health Connect
         Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(stringResource(Res.string.settings_hc_title), style = MaterialTheme.typography.bodyLarge)
@@ -515,9 +584,39 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
                         }
                     }
                 }
+            }
+        }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), thickness = 0.5.dp)
+        // 5-2. Intervals.icu 連携（BYOK・初期値オフ）
+        Spacer(Modifier.height(12.dp))
+        IntervalsIcuSettingsCard(actions = actions)
 
+        // 5-3. 自動エクスポート（FIT / TCX / GPX）
+        Spacer(Modifier.height(12.dp))
+        Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = stringResource(Res.string.settings_section_auto_export),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(12.dp))
+                ExportToggleRow(stringResource(Res.string.settings_auto_export_fit), isAutoFit, fitUri, { viewModel.updateAutoExportFitEnabled(it) }, { actions.selectAutoExportFolder("fit") }, { actions.openAutoExportFolder("fit") })
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
+                ExportToggleRow(stringResource(Res.string.settings_auto_export_tcx), isAutoTcx, tcxUri, { viewModel.updateAutoExportTcxEnabled(it) }, { actions.selectAutoExportFolder("tcx") }, { actions.openAutoExportFolder("tcx") })
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
+                ExportToggleRow(stringResource(Res.string.settings_auto_export_gpx), isAutoGpx, gpxUri, { viewModel.updateAutoExportGpxEnabled(it) }, { actions.selectAutoExportFolder("gpx") }, { actions.openAutoExportFolder("gpx") })
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(text = stringResource(Res.string.settings_auto_export_strava_note), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(text = stringResource(Res.string.settings_auto_export_indoor_gpx_note), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            }
+        }
+
+        // 5-4. バックアップと復元
+        Spacer(Modifier.height(12.dp))
+        Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 Text(stringResource(Res.string.settings_backup_title), style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -560,8 +659,46 @@ fun PhoneSettingsTab(viewModel: SettingsViewModel, actions: AppActions, onShowLi
             }
         }
 
-        // Open Source Licenses & Map Attribution Navigation
+        // Release Notes & Feedback (external browser)
+        val uriHandler = LocalUriHandler.current
         Spacer(Modifier.height(24.dp))
+        Surface(
+            tonalElevation = 1.dp,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                runCatching { uriHandler.openUri(ExternalLinks.RELEASE_NOTES_AND_FEEDBACK_URL) }
+            }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.NewReleases, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(Res.string.settings_label_release_notes_feedback),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        stringResource(Res.string.settings_desc_release_notes_feedback),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                Icon(
+                    Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.outline
+                )
+            }
+        }
+
+        // Open Source Licenses & Map Attribution Navigation
+        Spacer(Modifier.height(12.dp))
         Surface(
             tonalElevation = 1.dp,
             shape = MaterialTheme.shapes.medium,
@@ -626,6 +763,11 @@ fun AutomationSettingsContent(viewModel: SettingsViewModel, actions: AppActions)
     val upLongPressMode by viewModel.upLongPressMode.collectAsState()
     val selectLongPressMode by viewModel.selectLongPressMode.collectAsState()
     val downLongPressMode by viewModel.downLongPressMode.collectAsState()
+    val isMetric by viewModel.isMetric.collectAsState()
+    val voiceMemoClock by viewModel.voiceMemoIncludeClockTime.collectAsState()
+    val voiceMemoElapsed by viewModel.voiceMemoIncludeElapsedTime.collectAsState()
+    val voiceMemoDistance by viewModel.voiceMemoIncludeDistance.collectAsState()
+    val isVoiceMemoNotifyEnabled by viewModel.isVoiceMemoNotificationEnabled.collectAsState()
     val isAutoEnabled by viewModel.isAutomationEnabled.collectAsState()
     val isCmd50Enabled by viewModel.isCommand50Enabled.collectAsState()
     val isCmd51Enabled by viewModel.isCommand51Enabled.collectAsState()
@@ -678,6 +820,180 @@ fun AutomationSettingsContent(viewModel: SettingsViewModel, actions: AppActions)
         }
         if (isLongPressEnabled) {
             Spacer(Modifier.height(12.dp))
+            val isOverlayGranted by actions.isOverlayPermissionGranted.collectAsState()
+            val firstAssistantSlot = when {
+                upLongPressMode == LongPressMode.ASSISTANT -> 0
+                selectLongPressMode == LongPressMode.ASSISTANT -> 1
+                downLongPressMode == LongPressMode.ASSISTANT -> 2
+                else -> -1
+            }
+            val firstVoiceMemoSlot = when {
+                upLongPressMode == LongPressMode.VOICE_MEMO -> 0
+                selectLongPressMode == LongPressMode.VOICE_MEMO -> 1
+                downLongPressMode == LongPressMode.VOICE_MEMO -> 2
+                else -> -1
+            }
+
+            @Composable
+            fun LongPressSlotExtra(slotIndex: Int) {
+                if (firstAssistantSlot == slotIndex) {
+                    val cardBg = if (isOverlayGranted) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                    }
+                    val cardFg = if (isOverlayGranted) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    }
+                    Surface(
+                        color = cardBg,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    if (isOverlayGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = cardFg,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (isOverlayGranted) Res.string.settings_assistant_overlay_granted_title
+                                        else Res.string.settings_assistant_overlay_title
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cardFg
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(Res.string.settings_assistant_overlay_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cardFg
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            if (isOverlayGranted) {
+                                OutlinedButton(
+                                    onClick = { actions.requestOverlayPermission() },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.settings_assistant_overlay_btn),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = { actions.requestOverlayPermission() },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.settings_assistant_overlay_btn),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (firstVoiceMemoSlot == slotIndex) {
+                    val sampleText = stringResource(Res.string.settings_voice_memo_stamp_preview_sample)
+                    val previewParts = buildList {
+                        if (voiceMemoClock) add("03:02 PM")
+                        if (voiceMemoElapsed) add("25m10s")
+                        if (voiceMemoDistance) add(if (isMetric) "4.2km" else "2.6mi")
+                    }
+                    val previewText = if (previewParts.isNotEmpty()) {
+                        "[${previewParts.joinToString(" / ")}] $sampleText"
+                    } else {
+                        sampleText
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.25f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.EditNote, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(Res.string.settings_voice_memo_stamp_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FilterChip(
+                                    selected = voiceMemoClock,
+                                    onClick = { viewModel.updateVoiceMemoIncludeClockTime(!voiceMemoClock) },
+                                    label = { Text(stringResource(Res.string.settings_voice_memo_stamp_clock), style = MaterialTheme.typography.labelSmall) }
+                                )
+                                FilterChip(
+                                    selected = voiceMemoElapsed,
+                                    onClick = { viewModel.updateVoiceMemoIncludeElapsedTime(!voiceMemoElapsed) },
+                                    label = { Text(stringResource(Res.string.settings_voice_memo_stamp_elapsed), style = MaterialTheme.typography.labelSmall) }
+                                )
+                                FilterChip(
+                                    selected = voiceMemoDistance,
+                                    onClick = { viewModel.updateVoiceMemoIncludeDistance(!voiceMemoDistance) },
+                                    label = { Text(stringResource(Res.string.settings_voice_memo_stamp_distance), style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = previewText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (voiceMemoDistance) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(Res.string.settings_voice_memo_stamp_gps_note),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp), thickness = 0.5.dp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Notifications, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(Res.string.settings_voice_memo_notify_title),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = stringResource(Res.string.settings_voice_memo_notify_desc),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                                Switch(
+                                    checked = isVoiceMemoNotifyEnabled,
+                                    onCheckedChange = { viewModel.updateVoiceMemoNotificationEnabled(it) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             LongPressButtonSettingDropdown(
                 buttonLabel = stringResource(Res.string.settings_longpress_up),
                 currentMode = upLongPressMode,
@@ -688,6 +1004,7 @@ fun AutomationSettingsContent(viewModel: SettingsViewModel, actions: AppActions)
                 onIntentEnabledChanged = { viewModel.updateCommand50Enabled(it) },
                 actions = actions
             )
+            LongPressSlotExtra(0)
             LongPressButtonSettingDropdown(
                 buttonLabel = stringResource(Res.string.settings_longpress_select),
                 currentMode = selectLongPressMode,
@@ -698,6 +1015,7 @@ fun AutomationSettingsContent(viewModel: SettingsViewModel, actions: AppActions)
                 onIntentEnabledChanged = { viewModel.updateCommand51Enabled(it) },
                 actions = actions
             )
+            LongPressSlotExtra(1)
             LongPressButtonSettingDropdown(
                 buttonLabel = stringResource(Res.string.settings_longpress_down),
                 currentMode = downLongPressMode,
@@ -708,6 +1026,7 @@ fun AutomationSettingsContent(viewModel: SettingsViewModel, actions: AppActions)
                 onIntentEnabledChanged = { viewModel.updateCommand52Enabled(it) },
                 actions = actions
             )
+            LongPressSlotExtra(2)
         }
         HorizontalDivider(Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -762,6 +1081,7 @@ fun LongPressButtonSettingDropdown(
         LongPressMode.MUSIC -> musicLabel
         LongPressMode.MAP -> stringResource(Res.string.settings_longpress_mode_map)
         LongPressMode.ASSISTANT -> stringResource(Res.string.settings_longpress_mode_assistant)
+        LongPressMode.VOICE_MEMO -> stringResource(Res.string.settings_longpress_mode_voice_memo)
         LongPressMode.INTENT -> stringResource(Res.string.settings_longpress_mode_intent)
         LongPressMode.NONE -> stringResource(Res.string.settings_longpress_mode_none)
     }
@@ -770,6 +1090,7 @@ fun LongPressButtonSettingDropdown(
         LongPressMode.MUSIC -> Icons.Default.MusicNote
         LongPressMode.MAP -> Icons.Default.Map
         LongPressMode.ASSISTANT -> Icons.Default.Mic
+        LongPressMode.VOICE_MEMO -> Icons.Default.EditNote
         LongPressMode.INTENT -> Icons.Default.Terminal
         LongPressMode.NONE -> Icons.Default.Block
     }
@@ -846,6 +1167,14 @@ fun LongPressButtonSettingDropdown(
                         leadingIcon = { Icon(Icons.Default.Mic, null, modifier = Modifier.size(20.dp)) },
                         onClick = {
                             onModeChanged(LongPressMode.ASSISTANT)
+                            expanded = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.settings_longpress_mode_voice_memo)) },
+                        leadingIcon = { Icon(Icons.Default.EditNote, null, modifier = Modifier.size(20.dp)) },
+                        onClick = {
+                            onModeChanged(LongPressMode.VOICE_MEMO)
                             expanded = false
                         }
                     )
@@ -993,4 +1322,257 @@ private fun OptionalNumberField(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         suffix = { Text(suffix) }
     )
+}
+
+@Composable
+private fun IntervalsIcuSettingsCard(actions: AppActions) {
+    val uriHandler = LocalUriHandler.current
+    val isIntervalsEnabled by KmpDependencies.appSettings.isIntervalsIcuEnabledFlow.collectAsState()
+    val isIntervalsAutoSync by KmpDependencies.appSettings.isIntervalsIcuAutoSyncEnabledFlow.collectAsState()
+    var hasIntervalsKey by remember { mutableStateOf(actions.hasIntervalsIcuApiKey()) }
+    var isExpanded by remember { mutableStateOf(isIntervalsEnabled || hasIntervalsKey) }
+    var intervalsApiKeyInput by remember { mutableStateOf("") }
+    var showIntervalsKey by remember { mutableStateOf(false) }
+    var isTestingIntervals by remember { mutableStateOf(false) }
+    var intervalsTestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var isFlushingIntervals by remember { mutableStateOf(false) }
+    var intervalsFlushCounts by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    val keySavedMsg = stringResource(Res.string.settings_intervals_key_saved_msg)
+    val keyClearedMsg = stringResource(Res.string.settings_intervals_key_cleared_msg)
+
+    Surface(
+        tonalElevation = 2.dp,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isExpanded = !isExpanded },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CloudUpload,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = if (isIntervalsEnabled && hasIntervalsKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(Res.string.settings_intervals_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = stringResource(Res.string.settings_intervals_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                Switch(
+                    checked = isIntervalsEnabled,
+                    onCheckedChange = { checked ->
+                        if (checked) {
+                            isExpanded = true
+                            if (!hasIntervalsKey && intervalsApiKeyInput.trim().isNotEmpty()) {
+                                actions.saveIntervalsIcuApiKey(intervalsApiKeyInput.trim())
+                                intervalsApiKeyInput = ""
+                                hasIntervalsKey = actions.hasIntervalsIcuApiKey()
+                            }
+                            KmpDependencies.appSettings.isIntervalsIcuEnabled = hasIntervalsKey
+                        } else {
+                            KmpDependencies.appSettings.isIntervalsIcuEnabled = false
+                        }
+                    }
+                )
+            }
+
+            if (isExpanded) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = when {
+                        isIntervalsEnabled && hasIntervalsKey -> stringResource(Res.string.settings_intervals_status_enabled)
+                        hasIntervalsKey -> stringResource(Res.string.settings_intervals_status_key_saved)
+                        else -> stringResource(Res.string.settings_intervals_status_disabled)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isIntervalsEnabled && hasIntervalsKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .clickable {
+                            runCatching { uriHandler.openUri("https://intervals.icu/settings") }
+                        }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(Res.string.settings_intervals_open_settings),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = intervalsApiKeyInput,
+                    onValueChange = { intervalsApiKeyInput = it },
+                    label = {
+                        Text(
+                            stringResource(
+                                if (hasIntervalsKey) Res.string.settings_intervals_api_key_replace_label
+                                else Res.string.settings_intervals_api_key_label
+                            )
+                        )
+                    },
+                    singleLine = true,
+                    visualTransformation = if (showIntervalsKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showIntervalsKey = !showIntervalsKey }) {
+                            Icon(
+                                imageVector = if (showIntervalsKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val trimmed = intervalsApiKeyInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                actions.saveIntervalsIcuApiKey(trimmed)
+                                intervalsApiKeyInput = ""
+                                hasIntervalsKey = actions.hasIntervalsIcuApiKey()
+                                KmpDependencies.appSettings.isIntervalsIcuEnabled = true
+                                intervalsTestResult = true to keySavedMsg
+                            }
+                        },
+                        enabled = intervalsApiKeyInput.trim().isNotEmpty(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(Res.string.settings_intervals_save_key))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            isTestingIntervals = true
+                            intervalsTestResult = null
+                            val keyArg = intervalsApiKeyInput.trim().takeIf { it.isNotEmpty() }
+                            actions.testIntervalsIcuConnection(keyArg) { ok, msg ->
+                                isTestingIntervals = false
+                                intervalsTestResult = ok to msg
+                            }
+                        },
+                        enabled = !isTestingIntervals && (hasIntervalsKey || intervalsApiKeyInput.trim().isNotEmpty()),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isTestingIntervals) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(stringResource(Res.string.settings_intervals_test))
+                        }
+                    }
+                    if (hasIntervalsKey) {
+                        OutlinedButton(
+                            onClick = {
+                                actions.clearIntervalsIcuApiKey()
+                                hasIntervalsKey = false
+                                intervalsApiKeyInput = ""
+                                intervalsTestResult = true to keyClearedMsg
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Text(stringResource(Res.string.settings_intervals_clear))
+                        }
+                    }
+                }
+                intervalsTestResult?.let { (ok, msg) ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
+
+                if (hasIntervalsKey) {
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(Res.string.settings_intervals_auto_upload_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = stringResource(Res.string.settings_intervals_auto_upload_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Switch(
+                            checked = isIntervalsAutoSync,
+                            enabled = isIntervalsEnabled,
+                            onCheckedChange = { KmpDependencies.appSettings.isIntervalsIcuAutoSyncEnabled = it }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            isFlushingIntervals = true
+                            intervalsFlushCounts = null
+                            actions.flushIntervalsIcuPending { synced, failed ->
+                                isFlushingIntervals = false
+                                intervalsFlushCounts = synced to failed
+                            }
+                        },
+                        enabled = isIntervalsEnabled && !isFlushingIntervals,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            stringResource(
+                                if (isFlushingIntervals) Res.string.settings_intervals_flushing_btn
+                                else Res.string.settings_intervals_flush_btn
+                            )
+                        )
+                    }
+                    intervalsFlushCounts?.let { (synced, failed) ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(Res.string.settings_intervals_flush_result, synced, failed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(Res.string.settings_intervals_privacy_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
+        }
+    }
 }

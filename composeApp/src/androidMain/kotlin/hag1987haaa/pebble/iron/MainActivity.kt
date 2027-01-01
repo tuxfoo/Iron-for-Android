@@ -32,6 +32,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import hag1987haaa.pebble.iron.domain.settings.ThemeMode
+import hag1987haaa.pebble.iron.theme.IronTheme
+import hag1987haaa.pebble.iron.theme.isDark
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
@@ -79,6 +87,7 @@ class MainActivity : ComponentActivity() {
 
     private var transferProgress by mutableStateOf<TransferProgressState?>(null)
     private var showLocationDisclosure by mutableStateOf(false)
+    private val _isOverlayPermissionGranted = kotlinx.coroutines.flow.MutableStateFlow(true)
     private var showSensorDisclosure by mutableStateOf(false)
     private var showBackgroundLocationRationale by mutableStateOf(false)
     private var showBatteryOptimizationDialog by mutableStateOf(false)
@@ -222,6 +231,7 @@ class MainActivity : ComponentActivity() {
                             KmpDependencies.appSettings.applySettingsBackup(backupSettings)
                             try {
                                 KmpDependencies.trackerEngine.syncActivitiesToWatch()
+                                KmpDependencies.trackerEngine.triggerStatisticsUpdate()
                             } catch (_: Exception) {}
                         }
                         Triple(restoredSettings, result.importedCount, result.skippedCount)
@@ -345,6 +355,68 @@ class MainActivity : ComponentActivity() {
 
             override fun discardTracking() = sendCommand("STOP")
             override fun resetTracking() = sendCommand("RESET")
+
+            override fun hasIntervalsIcuApiKey(): Boolean =
+                AndroidDependencies.intervalsIcuSyncManager.hasApiKey()
+
+            override fun saveIntervalsIcuApiKey(apiKey: String) {
+                AndroidDependencies.intervalsIcuSyncManager.saveApiKey(apiKey)
+            }
+
+            override fun clearIntervalsIcuApiKey() {
+                AndroidDependencies.intervalsIcuSyncManager.clearApiKey()
+            }
+
+            override fun testIntervalsIcuConnection(
+                overrideApiKey: String?,
+                onComplete: (Boolean, String) -> Unit,
+            ) {
+                lifecycleScope.launch {
+                    when (val res = AndroidDependencies.intervalsIcuSyncManager.testConnection(overrideApiKey)) {
+                        is hag1987haaa.pebble.iron.data.remote.IntervalsResult.Success -> {
+                            val info = res.data
+                            val label = listOfNotNull(info.name?.takeIf { it.isNotBlank() }, "ID: ${info.id}").joinToString(" · ")
+                            onComplete(true, "Connected ($label)")
+                        }
+                        is hag1987haaa.pebble.iron.data.remote.IntervalsResult.Failure -> {
+                            onComplete(false, res.message)
+                        }
+                    }
+                }
+            }
+
+            override fun syncWithIntervalsIcu(runId: Long, onComplete: (Boolean, String?) -> Unit) {
+                lifecycleScope.launch {
+                    when (val res = AndroidDependencies.intervalsIcuSyncManager.syncOrUpdateRunNow(runId)) {
+                        is hag1987haaa.pebble.iron.data.remote.IntervalsResult.Success -> {
+                            onComplete(true, res.data)
+                        }
+                        is hag1987haaa.pebble.iron.data.remote.IntervalsResult.Failure -> {
+                            onComplete(false, res.message)
+                        }
+                    }
+                }
+            }
+
+            override fun updateIntervalsIcuMetadata(runId: Long, onComplete: (Boolean, String?) -> Unit) {
+                lifecycleScope.launch {
+                    when (val res = AndroidDependencies.intervalsIcuSyncManager.updateRunMetadataNow(runId)) {
+                        is hag1987haaa.pebble.iron.data.remote.IntervalsResult.Success -> {
+                            onComplete(true, "Updated title & notes on Intervals.icu")
+                        }
+                        is hag1987haaa.pebble.iron.data.remote.IntervalsResult.Failure -> {
+                            onComplete(false, res.message)
+                        }
+                    }
+                }
+            }
+
+            override fun flushIntervalsIcuPending(onComplete: (Int, Int) -> Unit) {
+                lifecycleScope.launch {
+                    val outcome = AndroidDependencies.intervalsIcuSyncManager.flushPendingUploads()
+                    onComplete(outcome.syncedCount, outcome.failedCount)
+                }
+            }
 
             override fun syncWithHealthConnect(run: RunActivity, onComplete: (Boolean, String?) -> Unit) {
                 lifecycleScope.launch {
@@ -564,6 +636,8 @@ class MainActivity : ComponentActivity() {
                 importLauncher.launch("*/*")
             }
 
+            override val isOverlayPermissionGranted: kotlinx.coroutines.flow.StateFlow<Boolean> = _isOverlayPermissionGranted
+
             override fun requestOverlayPermission() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     val intent = Intent(
@@ -650,156 +724,190 @@ class MainActivity : ComponentActivity() {
                 onGpxFileLoadedCallback = onGpxLoaded
                 gpxFileLauncher.launch("*/*")
             }
+
+            override fun openLocationInMaps(latitude: Double, longitude: Double, label: String) {
+                try {
+                    val encodedLabel = android.net.Uri.encode(label.ifBlank { "Note" })
+                    val geoUri = android.net.Uri.parse("geo:$latitude,$longitude?q=$latitude,$longitude($encodedLabel)")
+                    val mapIntent = Intent(Intent.ACTION_VIEW, geoUri)
+                    try {
+                        startActivity(mapIntent)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        val webUri = android.net.Uri.parse("https://www.openstreetmap.org/?mlat=$latitude&mlon=$longitude#map=17/$latitude/$longitude")
+                        startActivity(Intent(Intent.ACTION_VIEW, webUri))
+                    }
+                } catch (e: Exception) {
+                    Log.e("MainActivity", "Failed to open location in maps", e)
+                }
+            }
         }
 
         setContent {
-            CompositionLocalProvider(
-                LocalPebblePermissionDialog provides (AndroidPebblePermissionDialogProvider() as PebblePermissionDialogProvider)
-            ) {
-                App(actions)
-
-                if (showLocationDisclosure) {
-                    AlertDialog(
-                        onDismissRequest = { },
-                        title = { Text(stringResource(Res.string.location_disclosure_title)) },
-                        text = { Text(stringResource(Res.string.location_disclosure_text)) },
-                        confirmButton = {
-                            Button(onClick = {
-                                showLocationDisclosure = false
-                                val missing = getRequiredPermissions().filter {
-                                    ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED
-                                }
-                                if (missing.isNotEmpty()) {
-                                    isRequestingPermissions = true
-                                    lastRequestedPermissions = missing.toSet()
-                                    requestPermissionLauncher.launch(missing.toTypedArray())
-                                } else {
-                                    startPermissionChain()
-                                }
-                            }) {
-                                Text(stringResource(Res.string.ok_button))
-                            }
-                        }
-                    )
+            val themeMode by KmpDependencies.appSettings.themeModeFlow.collectAsState()
+            val isDark = themeMode.isDark(isSystemInDarkTheme())
+            val view = LocalView.current
+            SideEffect {
+                // Edge-to-edge (targetSdk 36): keep status / navigation bar icons readable and stop a
+                // white window flashing behind dark screens.
+                val insets = WindowCompat.getInsetsController(window, view)
+                insets.isAppearanceLightStatusBars = !isDark
+                insets.isAppearanceLightNavigationBars = !isDark
+                val windowBg = when {
+                    themeMode == ThemeMode.AMOLED -> android.graphics.Color.BLACK
+                    isDark -> 0xFF141218.toInt()
+                    else -> android.graphics.Color.WHITE
                 }
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(windowBg))
+            }
+            IronTheme(themeMode) {
+                CompositionLocalProvider(
+                    LocalPebblePermissionDialog provides (AndroidPebblePermissionDialogProvider() as PebblePermissionDialogProvider)
+                ) {
+                    App(actions)
 
-                if (showBackgroundLocationRationale) {
-                    AlertDialog(
-                        onDismissRequest = { 
-                            showBackgroundLocationRationale = false
-                            checkBatteryOptimizationStep()
-                        },
-                        title = { Text(stringResource(Res.string.location_background_rationale_title)) },
-                        text = { Text(stringResource(Res.string.location_background_rationale_text)) },
-                        confirmButton = {
-                            Button(onClick = {
-                                showBackgroundLocationRationale = false
-                                openAppDetailSettings()
-                                // 設定画面から戻った時にチェックされるようにする（onResume等でのチェックは別途検討）
-                            }) {
-                                Text(stringResource(Res.string.location_background_button))
+                    if (showLocationDisclosure) {
+                        AlertDialog(
+                            onDismissRequest = { },
+                            title = { Text(stringResource(Res.string.location_disclosure_title)) },
+                            text = { Text(stringResource(Res.string.location_disclosure_text)) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    showLocationDisclosure = false
+                                    val missing = getRequiredPermissions().filter {
+                                        ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED
+                                    }
+                                    if (missing.isNotEmpty()) {
+                                        isRequestingPermissions = true
+                                        lastRequestedPermissions = missing.toSet()
+                                        requestPermissionLauncher.launch(missing.toTypedArray())
+                                    } else {
+                                        startPermissionChain()
+                                    }
+                                }) {
+                                    Text(stringResource(Res.string.ok_button))
+                                }
                             }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { 
-                                showBackgroundLocationRationale = false
-                                checkBatteryOptimizationStep() 
-                            }) {
-                                Text(stringResource(Res.string.history_delete_cancel))
-                            }
-                        }
-                    )
-                }
+                        )
+                    }
 
-                if (showSensorDisclosure) {
-                    AlertDialog(
-                        onDismissRequest = { 
-                            showSensorDisclosure = false
-                            sensorPermissionCallback?.invoke(false)
-                            sensorPermissionCallback = null
-                        },
-                        title = { Text(stringResource(Res.string.sensor_disclosure_title)) },
-                        text = { Text(stringResource(Res.string.sensor_disclosure_text)) },
-                        confirmButton = {
-                            Button(onClick = {
+                    if (showBackgroundLocationRationale) {
+                        AlertDialog(
+                            onDismissRequest = { 
+                                showBackgroundLocationRationale = false
+                                checkBatteryOptimizationStep()
+                            },
+                            title = { Text(stringResource(Res.string.location_background_rationale_title)) },
+                            text = { Text(stringResource(Res.string.location_background_rationale_text)) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    showBackgroundLocationRationale = false
+                                    openAppDetailSettings()
+                                    // 設定画面から戻った時にチェックされるようにする（onResume等でのチェックは別途検討）
+                                }) {
+                                    Text(stringResource(Res.string.location_background_button))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { 
+                                    showBackgroundLocationRationale = false
+                                    checkBatteryOptimizationStep() 
+                                }) {
+                                    Text(stringResource(Res.string.history_delete_cancel))
+                                }
+                            }
+                        )
+                    }
+
+                    if (showSensorDisclosure) {
+                        AlertDialog(
+                            onDismissRequest = { 
                                 showSensorDisclosure = false
-                                val sensorPermissions = mutableListOf<String>()
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) sensorPermissions.add(Manifest.permission.ACTIVITY_RECOGNITION)
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) sensorPermissions.add(Manifest.permission.BODY_SENSORS)
+                                sensorPermissionCallback?.invoke(false)
+                                sensorPermissionCallback = null
+                            },
+                            title = { Text(stringResource(Res.string.sensor_disclosure_title)) },
+                            text = { Text(stringResource(Res.string.sensor_disclosure_text)) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    showSensorDisclosure = false
+                                    val sensorPermissions = mutableListOf<String>()
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) sensorPermissions.add(Manifest.permission.ACTIVITY_RECOGNITION)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) sensorPermissions.add(Manifest.permission.BODY_SENSORS)
                                 
-                                val missing = sensorPermissions.filter {
-                                    ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED
-                                }
+                                    val missing = sensorPermissions.filter {
+                                        ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED
+                                    }
                                 
-                                if (missing.isNotEmpty()) {
-                                    isRequestingPermissions = true
-                                    lastRequestedPermissions = missing.toSet()
-                                    requestPermissionLauncher.launch(missing.toTypedArray())
-                                } else {
-                                    sensorPermissionCallback?.invoke(true)
-                                    sensorPermissionCallback = null
+                                    if (missing.isNotEmpty()) {
+                                        isRequestingPermissions = true
+                                        lastRequestedPermissions = missing.toSet()
+                                        requestPermissionLauncher.launch(missing.toTypedArray())
+                                    } else {
+                                        sensorPermissionCallback?.invoke(true)
+                                        sensorPermissionCallback = null
+                                    }
+                                }) {
+                                    Text(stringResource(Res.string.ok_button))
                                 }
-                            }) {
-                                Text(stringResource(Res.string.ok_button))
                             }
-                        }
-                    )
-                }
+                        )
+                    }
 
-                if (showBatteryOptimizationDialog) {
-                    AlertDialog(
-                        onDismissRequest = { 
-                            showBatteryOptimizationDialog = false
-                        },
-                        title = { Text(stringResource(Res.string.battery_optimization_title)) },
-                        text = { Text(stringResource(Res.string.battery_optimization_text)) },
-                        confirmButton = {
-                            Button(onClick = {
+                    if (showBatteryOptimizationDialog) {
+                        AlertDialog(
+                            onDismissRequest = { 
                                 showBatteryOptimizationDialog = false
-                                openBatteryOptimizationSettings()
-                            }) {
-                                Text(stringResource(Res.string.battery_optimization_button))
+                            },
+                            title = { Text(stringResource(Res.string.battery_optimization_title)) },
+                            text = { Text(stringResource(Res.string.battery_optimization_text)) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    showBatteryOptimizationDialog = false
+                                    openBatteryOptimizationSettings()
+                                }) {
+                                    Text(stringResource(Res.string.battery_optimization_button))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { 
+                                    showBatteryOptimizationDialog = false
+                                }) {
+                                    Text(stringResource(Res.string.history_delete_cancel))
+                                }
                             }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { 
-                                showBatteryOptimizationDialog = false
-                            }) {
-                                Text(stringResource(Res.string.history_delete_cancel))
-                            }
-                        }
-                    )
-                }
+                        )
+                    }
 
-                transferProgress?.let { progress ->
-                    AlertDialog(
-                        onDismissRequest = {},
-                        title = { Text(progress.title) },
-                        text = {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = progress.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                if (progress.total > 0) {
-                                    LinearProgressIndicator(
-                                        progress = { (progress.current.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
+                    transferProgress?.let { progress ->
+                        AlertDialog(
+                            onDismissRequest = {},
+                            title = { Text(progress.title) },
+                            text = {
+                                Column(modifier = Modifier.fillMaxWidth()) {
                                     Text(
-                                        text = "${progress.current} / ${progress.total}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = progress.message,
+                                        style = MaterialTheme.typography.bodyMedium,
                                     )
-                                } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    if (progress.total > 0) {
+                                        LinearProgressIndicator(
+                                            progress = { (progress.current.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = "${progress.current} / ${progress.total}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
                                 }
-                            }
-                        },
-                        confirmButton = {},
-                    )
+                            },
+                            confirmButton = {},
+                        )
+                    }
                 }
             }
         }
@@ -820,6 +928,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        _isOverlayPermissionGranted.value =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
         // Health Connect の身体データをカロリー計算用に同期
         lifecycleScope.launch { AndroidDependencies.refreshHealthMetrics() }
         // 設定画面から戻ってきた時などに、権限チェックを再開する

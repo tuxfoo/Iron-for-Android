@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.os.Build
 import android.media.AudioManager
 import android.os.PowerManager
+import android.provider.Settings
 import android.view.KeyEvent
 import io.rebble.pebblekit2.client.BasePebbleListenerService
 import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
@@ -46,6 +47,7 @@ class PebbleCommandService : BasePebbleListenerService() {
         private const val KEY_TELEMETRY_BATCH = PebbleProtocolKeys.KEY_TELEMETRY_BATCH
         private const val KEY_OFFLINE_SESSION = PebbleProtocolKeys.KEY_OFFLINE_SESSION
         private const val KEY_WATCH_BATTERY = PebbleProtocolKeys.KEY_WATCH_BATTERY
+        private const val KEY_VOICE_NOTE = PebbleProtocolKeys.KEY_VOICE_NOTE
     }
 
     override fun onCreate() {
@@ -218,6 +220,45 @@ class PebbleCommandService : BasePebbleListenerService() {
         data[KEY_COURSES_DATA]?.let { parsePebbleItemToString(it) }?.let { coursesDataStr ->
             Log.i("PebbleCommand", "Sync: Courses Data ($coursesDataStr)")
             handleCoursesDataFromPebble(coursesDataStr)
+        }
+
+        // Voice Memo Transcription (10032)
+        data[KEY_VOICE_NOTE]?.let { parsePebbleItemToString(it) }?.let { voiceNote ->
+            val saved = engine.appendVoiceNote(voiceNote)
+            Log.i("PebbleCommand", "Voice Note received (saved=$saved): $voiceNote")
+            if (saved && KmpDependencies.appSettings.isVoiceMemoNotificationEnabled) {
+                hag1987haaa.pebble.iron.util.WorkoutNotificationHelper.notifyVoiceNoteSaved(this, voiceNote.trim())
+            }
+            if (saved && engine.statistics.value.status == RunStatus.RESULT) {
+                val savedId = engine.lastSavedRunId
+                val updatedNotes = engine.statistics.value.notes
+                if (savedId != null && savedId > 0L) {
+                    try {
+                        val existing = KmpDependencies.runRepository.getRunDetails(savedId)
+                        if (existing != null) {
+                            KmpDependencies.runRepository.updateRunWeatherAndNotes(
+                                runId = savedId,
+                                weatherCondition = existing.weatherCondition,
+                                temperatureC = existing.temperatureC,
+                                windSpeedMs = existing.windSpeedMs,
+                                windDirectionDeg = existing.windDirectionDeg,
+                                notes = updatedNotes,
+                            )
+                            if (existing.healthConnectId != null) {
+                                try {
+                                    AndroidDependencies.healthConnectManager.writeRunActivity(
+                                        existing.copy(notes = updatedNotes)
+                                    )
+                                } catch (hcErr: Exception) {
+                                    Log.w("PebbleCommand", "Health Connect re-sync after RESULT voice note failed", hcErr)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("PebbleCommand", "Failed to persist RESULT voice note to DB", e)
+                    }
+                }
+            }
         }
 
         // 2. イベント・コマンドの処理
@@ -460,19 +501,26 @@ class PebbleCommandService : BasePebbleListenerService() {
 
         when (mode) {
             LongPressMode.MUSIC -> {
-                val mediaCmd = when (cmd) {
-                    50 -> 3 // Up Long -> Previous
-                    51 -> 1 // Select Long -> Play/Pause
-                    52 -> 2 // Down Long -> Next
-                    else -> -1
+                val (mediaCmd, label) = when (cmd) {
+                    50 -> 3 to "PREV TRACK"  // Up Long -> Previous
+                    51 -> 1 to "PLAY / PAUSE" // Select Long -> Play/Pause
+                    52 -> 2 to "NEXT TRACK"  // Down Long -> Next
+                    else -> -1 to ""
                 }
                 if (mediaCmd != -1) {
                     Log.i("PebbleCommand", "Long Press Media: $mediaCmd")
                     sendMediaKey(mediaCmd)
+                    KmpDependencies.trackerEngine.pebbleMessenger?.sendBanner(label)
                 }
             }
             LongPressMode.ASSISTANT -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                    Log.w("PebbleCommand", "Long Press Assistant blocked: overlay permission not granted")
+                    KmpDependencies.trackerEngine.pebbleMessenger?.sendBanner("ALLOW OVERLAY")
+                    return
+                }
                 Log.i("PebbleCommand", "Long Press Assistant Triggered")
+                KmpDependencies.trackerEngine.pebbleMessenger?.sendBanner("ASSISTANT")
                 try {
                     val pm = getSystemService(POWER_SERVICE) as PowerManager
                     @Suppress("DEPRECATION")
@@ -521,7 +569,22 @@ class PebbleCommandService : BasePebbleListenerService() {
             }
             LongPressMode.MAP -> {
                 Log.i("PebbleCommand", "Long Press Map Triggered (cmd=$cmd)")
+                KmpDependencies.trackerEngine.pebbleMessenger?.sendBanner("OPEN MAP")
                 KmpDependencies.trackerEngine.openMap()
+            }
+            LongPressMode.VOICE_MEMO -> {
+                val status = KmpDependencies.trackerEngine.statistics.value.status
+                val canRecordNote = status == RunStatus.ACTIVE ||
+                    status == RunStatus.PAUSED ||
+                    status == RunStatus.FINISHED ||
+                    status == RunStatus.RESULT
+                if (canRecordNote) {
+                    Log.i("PebbleCommand", "Long Press Voice Memo Triggered (cmd=$cmd)")
+                    KmpDependencies.trackerEngine.pebbleMessenger?.sendStartVoiceMemo()
+                } else {
+                    Log.i("PebbleCommand", "Long Press Voice Memo ignored (status=$status)")
+                    KmpDependencies.trackerEngine.pebbleMessenger?.sendBanner("START WORKOUT FIRST")
+                }
             }
             LongPressMode.INTENT -> {
                 if (settings.isAutomationEnabled) {
@@ -545,6 +608,7 @@ class PebbleCommandService : BasePebbleListenerService() {
                             addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                         }
                         sendBroadcast(intent)
+                        KmpDependencies.trackerEngine.pebbleMessenger?.sendBanner("AUTOMATION")
                     }
                 }
             }

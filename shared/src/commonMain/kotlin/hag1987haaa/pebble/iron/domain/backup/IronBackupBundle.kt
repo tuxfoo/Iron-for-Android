@@ -1,5 +1,6 @@
 package hag1987haaa.pebble.iron.domain.backup
 
+import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.model.BiologicalSex
 import hag1987haaa.pebble.iron.domain.model.RunActivity
 import hag1987haaa.pebble.iron.domain.settings.AppSettings
@@ -7,6 +8,7 @@ import hag1987haaa.pebble.iron.domain.settings.BodyUnit
 import hag1987haaa.pebble.iron.domain.settings.LongPressMode
 import hag1987haaa.pebble.iron.domain.settings.MapColorPreset
 import hag1987haaa.pebble.iron.domain.settings.TemperatureUnit
+import hag1987haaa.pebble.iron.domain.settings.ThemeMode
 import hag1987haaa.pebble.iron.domain.settings.WindSpeedUnit
 import hag1987haaa.pebble.iron.util.GpxCourse
 import kotlinx.datetime.Clock
@@ -46,6 +48,8 @@ data class SettingsBackup(
 
     // Workout list & per-activity watch profiles
     val enabledActivityTypes: List<String>? = null,
+    /** True in backups made once Downhill Skiing existed; older lists never had the chance to include it. */
+    val hasDownhillSkiingType: Boolean? = null,
     val lastActivityType: String? = null,
     val activityMidTypes: Map<String, List<Int>>? = null,
     val activityLowerTypes: Map<String, List<Int>>? = null,
@@ -69,6 +73,8 @@ data class SettingsBackup(
     val hrZoneRepeatIntervalSeconds: Int? = null,
     val hrSamplingInterval: Int? = null,
     val isManualPauseMoveReminderEnabled: Boolean? = null,
+    val cockpitSlots: List<Int>? = null,
+    val activityCockpitSlots: Map<String, List<Int>>? = null,
 
     // Map, display & controls
     val isMapSwipePanEnabled: Boolean? = null,
@@ -78,8 +84,11 @@ data class SettingsBackup(
     val mapRouteColor: String? = null,
     val mapPlannedColor: String? = null,
     val mapLocationColor: String? = null,
+    val themeMode: String? = null,
     val isPrivacyMapModeEnabled: Boolean? = null,
     val isDetailMapPinned: Boolean? = null,
+    val isOsmPisteLookupEnabled: Boolean? = null,
+    val isSkiRunNotificationEnabled: Boolean? = null,
     val isMusicControlEnabled: Boolean? = null,
     val isMusicSwipeInverted: Boolean? = null,
     val isTouchControlEnabled: Boolean? = null,
@@ -87,11 +96,17 @@ data class SettingsBackup(
     val upLongPressMode: String? = null,
     val selectLongPressMode: String? = null,
     val downLongPressMode: String? = null,
+    val voiceMemoIncludeClockTime: Boolean? = null,
+    val voiceMemoIncludeElapsedTime: Boolean? = null,
+    val voiceMemoIncludeDistance: Boolean? = null,
+    val isVoiceMemoNotificationEnabled: Boolean? = null,
     val isAutomationEnabled: Boolean? = null,
     val isCommand50Enabled: Boolean? = null,
     val isCommand51Enabled: Boolean? = null,
     val isCommand52Enabled: Boolean? = null,
     val isAssistantIntegrationEnabled: Boolean? = null,
+    // Intervals.icu general preferences only (API key & enabled flag are NEVER backed up)
+    val isIntervalsIcuAutoSyncEnabled: Boolean? = null,
 
     // Portable sensor preferences (no device MAC addresses) & GPX courses
     val preferBleHeartRate: Boolean? = null,
@@ -189,6 +204,7 @@ fun AppSettings.toSettingsBackup(): SettingsBackup = SettingsBackup(
     userSex = userSex.name,
     userBirthDate = userBirthDate?.toString(),
     enabledActivityTypes = enabledActivityTypes,
+    hasDownhillSkiingType = true,
     lastActivityType = lastActivityType,
     activityMidTypes = activityMidTypes,
     activityLowerTypes = activityLowerTypes,
@@ -210,6 +226,8 @@ fun AppSettings.toSettingsBackup(): SettingsBackup = SettingsBackup(
     hrZoneRepeatIntervalSeconds = hrZoneRepeatIntervalSeconds,
     hrSamplingInterval = hrSamplingInterval,
     isManualPauseMoveReminderEnabled = isManualPauseMoveReminderEnabled,
+    cockpitSlots = cockpitSlots,
+    activityCockpitSlots = activityCockpitSlots,
     isMapSwipePanEnabled = isMapSwipePanEnabled,
     isMapHeadingUp = isMapHeadingUp,
     isAutoShowMapOnReadyEnabled = isAutoShowMapOnReadyEnabled,
@@ -217,8 +235,11 @@ fun AppSettings.toSettingsBackup(): SettingsBackup = SettingsBackup(
     mapRouteColor = mapRouteColor.name,
     mapPlannedColor = mapPlannedColor.name,
     mapLocationColor = mapLocationColor.name,
+    themeMode = themeMode.name,
     isPrivacyMapModeEnabled = isPrivacyMapModeEnabled,
     isDetailMapPinned = isDetailMapPinned,
+    isOsmPisteLookupEnabled = isOsmPisteLookupEnabled,
+    isSkiRunNotificationEnabled = isSkiRunNotificationEnabled,
     isMusicControlEnabled = isMusicControlEnabled,
     isMusicSwipeInverted = isMusicSwipeInverted,
     isTouchControlEnabled = isTouchControlEnabled,
@@ -226,11 +247,16 @@ fun AppSettings.toSettingsBackup(): SettingsBackup = SettingsBackup(
     upLongPressMode = upLongPressMode.name,
     selectLongPressMode = selectLongPressMode.name,
     downLongPressMode = downLongPressMode.name,
+    voiceMemoIncludeClockTime = voiceMemoIncludeClockTime,
+    voiceMemoIncludeElapsedTime = voiceMemoIncludeElapsedTime,
+    voiceMemoIncludeDistance = voiceMemoIncludeDistance,
+    isVoiceMemoNotificationEnabled = isVoiceMemoNotificationEnabled,
     isAutomationEnabled = isAutomationEnabled,
     isCommand50Enabled = isCommand50Enabled,
     isCommand51Enabled = isCommand51Enabled,
     isCommand52Enabled = isCommand52Enabled,
     isAssistantIntegrationEnabled = isAssistantIntegrationEnabled,
+    isIntervalsIcuAutoSyncEnabled = isIntervalsIcuAutoSyncEnabled,
     preferBleHeartRate = preferBleHeartRate,
     wheelCircumferenceMm = wheelCircumferenceMm,
     savedGpxCourses = savedGpxCourses,
@@ -256,7 +282,13 @@ fun AppSettings.applySettingsBackup(backup: SettingsBackup) {
             try { LocalDate.parse(it) } catch (_: Exception) { null }
         }
 
-        backup.enabledActivityTypes?.let { enabledActivityTypes = it }
+        backup.enabledActivityTypes?.let { list ->
+            val downhill = ActivityType.DOWNHILL_SKIING.name
+            enabledActivityTypes = if (backup.hasDownhillSkiingType != true && downhill !in list) {
+                val at = list.indexOf(ActivityType.SKIING.name)
+                if (at >= 0) list.toMutableList().apply { add(at, downhill) } else list + downhill
+            } else list
+        }
         backup.lastActivityType?.let { lastActivityType = it }
         backup.activityMidTypes?.let { activityMidTypes = activityMidTypes + it }
         backup.activityLowerTypes?.let { activityLowerTypes = activityLowerTypes + it }
@@ -279,6 +311,8 @@ fun AppSettings.applySettingsBackup(backup: SettingsBackup) {
         backup.hrZoneRepeatIntervalSeconds?.let { hrZoneRepeatIntervalSeconds = it }
         backup.hrSamplingInterval?.let { hrSamplingInterval = it }
         backup.isManualPauseMoveReminderEnabled?.let { isManualPauseMoveReminderEnabled = it }
+        backup.cockpitSlots?.let { cockpitSlots = it }
+        backup.activityCockpitSlots?.let { activityCockpitSlots = it }
 
         backup.isMapSwipePanEnabled?.let { isMapSwipePanEnabled = it }
         backup.isMapHeadingUp?.let { isMapHeadingUp = it }
@@ -293,8 +327,11 @@ fun AppSettings.applySettingsBackup(backup: SettingsBackup) {
         backup.mapLocationColor?.let { name ->
             MapColorPreset.entries.find { it.name == name }?.let { mapLocationColor = it }
         }
+        ThemeMode.fromNameOrNull(backup.themeMode)?.let { themeMode = it }
         backup.isPrivacyMapModeEnabled?.let { isPrivacyMapModeEnabled = it }
         backup.isDetailMapPinned?.let { isDetailMapPinned = it }
+        backup.isOsmPisteLookupEnabled?.let { isOsmPisteLookupEnabled = it }
+        backup.isSkiRunNotificationEnabled?.let { isSkiRunNotificationEnabled = it }
         backup.isMusicControlEnabled?.let { isMusicControlEnabled = it }
         backup.isMusicSwipeInverted?.let { isMusicSwipeInverted = it }
         backup.isTouchControlEnabled?.let { isTouchControlEnabled = it }
@@ -308,11 +345,16 @@ fun AppSettings.applySettingsBackup(backup: SettingsBackup) {
         backup.downLongPressMode?.let { name ->
             LongPressMode.entries.find { it.name == name }?.let { downLongPressMode = it }
         }
+        backup.voiceMemoIncludeClockTime?.let { voiceMemoIncludeClockTime = it }
+        backup.voiceMemoIncludeElapsedTime?.let { voiceMemoIncludeElapsedTime = it }
+        backup.voiceMemoIncludeDistance?.let { voiceMemoIncludeDistance = it }
+        backup.isVoiceMemoNotificationEnabled?.let { isVoiceMemoNotificationEnabled = it }
         backup.isAutomationEnabled?.let { isAutomationEnabled = it }
         backup.isCommand50Enabled?.let { isCommand50Enabled = it }
         backup.isCommand51Enabled?.let { isCommand51Enabled = it }
         backup.isCommand52Enabled?.let { isCommand52Enabled = it }
         backup.isAssistantIntegrationEnabled?.let { isAssistantIntegrationEnabled = it }
+        backup.isIntervalsIcuAutoSyncEnabled?.let { isIntervalsIcuAutoSyncEnabled = it }
 
         backup.preferBleHeartRate?.let { preferBleHeartRate = it }
         backup.wheelCircumferenceMm?.let { wheelCircumferenceMm = it }
@@ -321,4 +363,5 @@ fun AppSettings.applySettingsBackup(backup: SettingsBackup) {
         onSettingsChanged = savedCallback
     }
     save()
+    notifyBulkSettingsRestored()
 }

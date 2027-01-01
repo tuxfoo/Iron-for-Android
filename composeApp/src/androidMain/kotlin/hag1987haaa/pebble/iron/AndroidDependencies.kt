@@ -13,8 +13,11 @@ import hag1987haaa.pebble.iron.domain.settings.MapColorPreset
 import hag1987haaa.pebble.iron.util.toActivePlannedPoints
 import kotlinx.serialization.encodeToString
 import hag1987haaa.pebble.iron.domain.model.ActivityType
+import hag1987haaa.pebble.iron.domain.model.WorkoutTypeRegistry
 import hag1987haaa.pebble.iron.domain.tracker.RunTrackerEngine
 import hag1987haaa.pebble.iron.health.HealthConnectManager
+import hag1987haaa.pebble.iron.security.AndroidKeyStoreSecretStorage
+import hag1987haaa.pebble.iron.sync.IntervalsIcuSyncManager
 import hag1987haaa.pebble.iron.location.AndroidLocationTracker
 import hag1987haaa.pebble.iron.pebble.AndroidPebbleMessenger
 import hag1987haaa.pebble.iron.ble.AndroidBleScanner
@@ -27,11 +30,17 @@ import androidx.compose.ui.graphics.asImageBitmap
 
 @SuppressLint("StaticFieldLeak")
 object AndroidDependencies {
+    private const val PREF_DOWNHILL_TYPE_OFFERED = "downhill_skiing_type_offered"
+
     private var isInitialized = false
     private var _healthConnectManager: HealthConnectManager? = null
+    private var _intervalsIcuSyncManager: IntervalsIcuSyncManager? = null
 
     val healthConnectManager: HealthConnectManager
         get() = _healthConnectManager ?: throw IllegalStateException("AndroidDependencies not initialized")
+
+    val intervalsIcuSyncManager: IntervalsIcuSyncManager
+        get() = _intervalsIcuSyncManager ?: throw IllegalStateException("AndroidDependencies not initialized")
 
     /** Last time resting HR was estimated from heart-rate samples (reading a week of HR is slow). */
     @Volatile private var lastRestingEstimateMs = 0L
@@ -95,13 +104,23 @@ object AndroidDependencies {
         settings.downLongPressMode = hag1987haaa.pebble.iron.domain.settings.LongPressMode.valueOf(
             prefs.getString("longpress_down_mode", hag1987haaa.pebble.iron.domain.settings.LongPressMode.MUSIC.name) ?: hag1987haaa.pebble.iron.domain.settings.LongPressMode.MUSIC.name
         )
+        settings.voiceMemoIncludeClockTime = prefs.getBoolean("voice_memo_include_clock_time", true)
+        settings.voiceMemoIncludeElapsedTime = prefs.getBoolean("voice_memo_include_elapsed_time", true)
+        settings.voiceMemoIncludeDistance = prefs.getBoolean("voice_memo_include_distance", true)
+        settings.isVoiceMemoNotificationEnabled = prefs.getBoolean("voice_memo_notification_enabled", true)
         settings.isAutomationEnabled = prefs.getBoolean("auto_enabled", false)
         settings.isAssistantIntegrationEnabled = prefs.getBoolean("assistant_integration_enabled", false)
+        settings.isIntervalsIcuEnabled = prefs.getBoolean("intervals_icu_enabled", false)
+        settings.isIntervalsIcuAutoSyncEnabled = prefs.getBoolean("intervals_icu_auto_sync", false)
         settings.isCommand50Enabled = prefs.getBoolean("cmd50_enabled", true)
         settings.isCommand51Enabled = prefs.getBoolean("cmd51_enabled", true)
+        settings.themeMode = hag1987haaa.pebble.iron.domain.settings.ThemeMode.fromNameOrNull(prefs.getString("theme_mode", null))
+            ?: hag1987haaa.pebble.iron.domain.settings.ThemeMode.SYSTEM
         settings.isCommand52Enabled = prefs.getBoolean("cmd52_enabled", true)
         settings.isPrivacyMapModeEnabled = prefs.getBoolean("privacy_map_enabled", false)
         settings.isDetailMapPinned = prefs.getBoolean("detail_map_pinned", false)
+        settings.isOsmPisteLookupEnabled = prefs.getBoolean("osm_piste_lookup_enabled", true)
+        settings.isSkiRunNotificationEnabled = prefs.getBoolean("ski_run_notification_enabled", true)
         settings.isAutoShowMapOnReadyEnabled = prefs.getBoolean("auto_show_map_on_ready", false)
         val savedTimeout = prefs.getInt("map_auto_close_timeout", 10)
         settings.mapAutoCloseTimeoutSeconds = if (savedTimeout <= 0 || savedTimeout > 30) 10 else savedTimeout
@@ -149,6 +168,14 @@ object AndroidDependencies {
         // グラフ・通知設定の読み込み
         val graphTypesStr = prefs.getString("graph_types", "0,1,2,3,4,5") ?: "0,1,2,3,4,5"
         settings.enabledGraphTypes = graphTypesStr.split(",").filter { it.isNotEmpty() }.map { it.toInt() }
+        settings.activityCockpitSlots = parseActivityCockpitSlots(prefs.getString("cockpit_slots_by_activity", null))
+        val cockpitSlotsStr = prefs.getString("cockpit_slots", null)
+        if (!cockpitSlotsStr.isNullOrBlank()) {
+            val parsed = cockpitSlotsStr.split(",").mapNotNull { it.trim().toIntOrNull() }
+            if (parsed.size == hag1987haaa.pebble.iron.domain.settings.CockpitSlotType.SLOT_COUNT) {
+                settings.cockpitSlots = parsed
+            }
+        }
         settings.notificationDistanceStep = prefs.getFloat("notif_dist_step", 1.0f)
         settings.notificationTimeSeconds = prefs.getInt("notif_time", 0)
         settings.isAutoLaunchOnDistanceNotificationEnabled = prefs.getBoolean("auto_launch_dist", false)
@@ -246,6 +273,23 @@ object AndroidDependencies {
                 }
             }
         }
+        // Snowboarding pages moved from distance to vertical & runs: upgrade untouched defaults.
+        val board = ActivityType.SNOWBOARDING
+        if (settings.activityMidTypes[board.name] == WorkoutTypeRegistry.LEGACY_SKI_MID_TYPES) {
+            settings.setMidTypes(board, WorkoutTypeRegistry.SKI_DEFAULT_MID_TYPES)
+        }
+        if (settings.activityLowerTypes[board.name] == WorkoutTypeRegistry.LEGACY_SKI_LOWER_TYPES) {
+            settings.setLowerTypes(board, WorkoutTypeRegistry.SKI_DEFAULT_LOWER_TYPES)
+        }
+        // "Skiing" is now cross-country, a distance sport (downhill has its own type). Undo the
+        // downhill pages that test builds of this change put on it, if still untouched.
+        val xc = ActivityType.SKIING
+        if (settings.activityMidTypes[xc.name] == WorkoutTypeRegistry.SKI_DEFAULT_MID_TYPES) {
+            settings.setMidTypes(xc, WorkoutTypeRegistry.LEGACY_SKI_MID_TYPES)
+        }
+        if (settings.activityLowerTypes[xc.name] == WorkoutTypeRegistry.SKI_DEFAULT_LOWER_TYPES) {
+            settings.setLowerTypes(xc, WorkoutTypeRegistry.LEGACY_SKI_LOWER_TYPES)
+        }
         settings.isMetric = prefs.getBoolean("is_metric", true)
         settings.bodyUnit = hag1987haaa.pebble.iron.domain.settings.BodyUnit.fromNameOrNull(
             prefs.getString("body_unit", null)
@@ -281,8 +325,18 @@ object AndroidDependencies {
         prefs.getString("enabled_activity_types", null)?.let { str ->
             val list = str.split(",").filter { it.isNotEmpty() }
             if (list.isNotEmpty()) {
-                settings.enabledActivityTypes = list
+                // Downhill Skiing was added after this list was saved: offer it once, next to XC
+                // Skiing. Only once, so a user who later hides it keeps it hidden.
+                val downhill = ActivityType.DOWNHILL_SKIING.name
+                val withDownhill = if (downhill !in list && !prefs.getBoolean(PREF_DOWNHILL_TYPE_OFFERED, false)) {
+                    val at = list.indexOf(ActivityType.SKIING.name)
+                    if (at >= 0) list.toMutableList().apply { add(at, downhill) } else list + downhill
+                } else list
+                settings.enabledActivityTypes = withDownhill
             }
+        }
+        if (!prefs.getBoolean(PREF_DOWNHILL_TYPE_OFFERED, false)) {
+            prefs.edit().putBoolean(PREF_DOWNHILL_TYPE_OFFERED, true).apply()
         }
         settings.lastActivityType = prefs.getString("last_activity_type", ActivityType.RUNNING.name) ?: ActivityType.RUNNING.name
         
@@ -320,6 +374,7 @@ object AndroidDependencies {
         settings.lastMainTab = prefs.getInt("last_main_tab", 0)
         settings.lastSettingsTabName = prefs.getString("last_settings_tab", "PHONE") ?: "PHONE"
         settings.lastHistoryViewModeName = prefs.getString("last_history_view", "SCROLL") ?: "SCROLL"
+        settings.weekStartsOnSunday = prefs.getBoolean("week_starts_on_sunday", false)
         settings.pebblePlatform = prefs.getString("pebble_platform", null)
 
         // BLE センサー設定
@@ -388,13 +443,22 @@ object AndroidDependencies {
                 putString("longpress_up_mode", settings.upLongPressMode.name)
                 putString("longpress_select_mode", settings.selectLongPressMode.name)
                 putString("longpress_down_mode", settings.downLongPressMode.name)
+                putBoolean("voice_memo_include_clock_time", settings.voiceMemoIncludeClockTime)
+                putBoolean("voice_memo_include_elapsed_time", settings.voiceMemoIncludeElapsedTime)
+                putBoolean("voice_memo_include_distance", settings.voiceMemoIncludeDistance)
+                putBoolean("voice_memo_notification_enabled", settings.isVoiceMemoNotificationEnabled)
                 putBoolean("auto_enabled", settings.isAutomationEnabled)
                 putBoolean("assistant_integration_enabled", settings.isAssistantIntegrationEnabled)
+                putBoolean("intervals_icu_enabled", settings.isIntervalsIcuEnabled)
+                putBoolean("intervals_icu_auto_sync", settings.isIntervalsIcuAutoSyncEnabled)
                 putBoolean("cmd50_enabled", settings.isCommand50Enabled)
                 putBoolean("cmd51_enabled", settings.isCommand51Enabled)
+                putString("theme_mode", settings.themeMode.name)
                 putBoolean("cmd52_enabled", settings.isCommand52Enabled)
                 putBoolean("privacy_map_enabled", settings.isPrivacyMapModeEnabled)
                 putBoolean("detail_map_pinned", settings.isDetailMapPinned)
+                putBoolean("osm_piste_lookup_enabled", settings.isOsmPisteLookupEnabled)
+                putBoolean("ski_run_notification_enabled", settings.isSkiRunNotificationEnabled)
                 putBoolean("auto_show_map_on_ready", settings.isAutoShowMapOnReadyEnabled)
                 putInt("map_auto_close_timeout", settings.mapAutoCloseTimeoutSeconds)
                 putString("map_route_color", settings.mapRouteColor.id)
@@ -443,6 +507,11 @@ object AndroidDependencies {
                 putString("activity_lower_types", settings.activityLowerTypes.entries.joinToString(";") { "${it.key}:${it.value.joinToString(",")}" })
                 putString("mid_types", settings.enabledMidTypes.joinToString(","))
                 putString("lower_types", settings.enabledLowerTypes.joinToString(","))
+                putString("cockpit_slots", settings.cockpitSlots.joinToString(","))
+                putString(
+                    "cockpit_slots_by_activity",
+                    settings.activityCockpitSlots.entries.joinToString(";") { (type, slots) -> "$type=${slots.joinToString(",")}" }
+                )
                 putBoolean("is_metric", settings.isMetric)
                 putString("body_unit", settings.bodyUnit.name)
                 putString("temperature_unit", settings.temperatureUnit.name)
@@ -465,6 +534,7 @@ object AndroidDependencies {
                 putInt("last_main_tab", settings.lastMainTab)
                 putString("last_settings_tab", settings.lastSettingsTabName)
                 putString("last_history_view", settings.lastHistoryViewModeName)
+                putBoolean("week_starts_on_sunday", settings.weekStartsOnSunday)
                 if (!settings.pebblePlatform.isNullOrEmpty()) {
                     putString("pebble_platform", settings.pebblePlatform)
                 }
@@ -502,6 +572,13 @@ object AndroidDependencies {
         }
 
         _healthConnectManager = HealthConnectManager(appContext)
+        val secretStorage = AndroidKeyStoreSecretStorage(appContext)
+        _intervalsIcuSyncManager = IntervalsIcuSyncManager(appContext, secretStorage)
+        // Safety guard: never allow Intervals.icu integration to stay enabled without an API key
+        // (e.g., after restoring a backup on a new device where keys are intentionally excluded).
+        if (settings.isIntervalsIcuEnabled && !secretStorage.hasKey(hag1987haaa.pebble.iron.domain.security.SecretKeys.INTERVALS_ICU_API_KEY)) {
+            settings.isIntervalsIcuEnabled = false
+        }
         
         val driver = DatabaseDriverFactory(appContext).createDriver()
         val database = PebbleTrackerDatabase(driver)
@@ -545,7 +622,9 @@ object AndroidDependencies {
             bleScanner,
             bleHeartRateManager,
             bleCscManager,
-            blePowerManager
+            blePowerManager,
+            secretStorage,
+            pisteFetcher = hag1987haaa.pebble.iron.ski.OverpassPisteFetcher(),
         )
         
         // 起動時に保存済みコースの有効ルートを復元
@@ -556,4 +635,14 @@ object AndroidDependencies {
 
         isInitialized = true
     }
+}
+
+/** Parses "RUNNING=1,2,3,4;CYCLING=5,6,7,8" (per-activity cockpit slots) from preferences. */
+private fun parseActivityCockpitSlots(raw: String?): Map<String, List<Int>> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return raw.split(";").mapNotNull { entry ->
+        val type = entry.substringBefore("=", "").trim()
+        val slots = entry.substringAfter("=", "").split(",").mapNotNull { it.trim().toIntOrNull() }
+        if (type.isEmpty() || slots.size != hag1987haaa.pebble.iron.domain.settings.CockpitSlotType.SLOT_COUNT) null else type to slots
+    }.toMap()
 }

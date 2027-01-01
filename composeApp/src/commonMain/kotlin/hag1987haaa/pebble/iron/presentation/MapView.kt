@@ -4,6 +4,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import hag1987haaa.pebble.iron.domain.model.LocationPoint
+import hag1987haaa.pebble.iron.util.VoiceNotePin
+
+/** A numbered marker on the route map, e.g. where each ski run starts. */
+data class MapNumberMarker(
+    val latitude: Double,
+    val longitude: Double,
+    val number: Int,
+    val title: String,
+)
 
 @Composable
 fun RouteMapView(
@@ -18,6 +27,11 @@ fun RouteMapView(
     selectedIndex: Int? = null,
     zoomToTrackKey: Int = 0,
     mapRotation: Float = 0f,
+    bottomOverlayFraction: Float = 0f,
+    notePins: List<VoiceNotePin> = emptyList(),
+    onNotePinClick: (VoiceNotePin) -> Unit = {},
+    /** Replaces the distance markers when set; an empty list shows no numbered markers at all. */
+    numberMarkers: List<MapNumberMarker>? = null,
 ) {
     PlatformMapView(
         points = points,
@@ -30,7 +44,11 @@ fun RouteMapView(
         isAutoCenter = isAutoCenter,
         selectedIndex = selectedIndex,
         zoomToTrackKey = zoomToTrackKey,
-        mapRotation = mapRotation
+        mapRotation = mapRotation,
+        bottomOverlayFraction = bottomOverlayFraction,
+        notePins = notePins,
+        onNotePinClick = onNotePinClick,
+        numberMarkers = numberMarkers,
     )
 }
 
@@ -47,4 +65,8 @@ expect fun PlatformMapView(
     selectedIndex: Int?,
     zoomToTrackKey: Int,
     mapRotation: Float,
+    bottomOverlayFraction: Float = 0f,
+    notePins: List<VoiceNotePin> = emptyList(),
+    onNotePinClick: (VoiceNotePin) -> Unit = {},
+    numberMarkers: List<MapNumberMarker>? = null,
 )

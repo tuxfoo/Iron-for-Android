@@ -2,6 +2,7 @@
 
 package hag1987haaa.pebble.iron.presentation
 
+import hag1987haaa.pebble.iron.util.WeekUtils
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,6 +37,8 @@ import hag1987haaa.pebble.iron.theme.IronColors
 import hag1987haaa.pebble.iron.util.getDisplayName
 import hag1987haaa.pebble.iron.util.getMonthName
 import hag1987haaa.pebble.iron.util.getPastelColor
+import hag1987haaa.pebble.iron.theme.containerColor
+import hag1987haaa.pebble.iron.theme.onActivityContainerColor
 import kotlinx.datetime.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -189,10 +192,10 @@ private fun FilterPanel(viewModel: HistoryViewModel, filter: HistoryFilter, avai
                             onClick = { viewModel.toggleTypeFilter(type) },
                             label = { Text(type.getDisplayName(), fontSize = 11.sp) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = type.getPastelColor(),
-                                selectedLabelColor = Color(0xFF333333),
-                                containerColor = if (shouldShowColor) type.getPastelColor() else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                labelColor = if (shouldShowColor) Color(0xFF333333) else MaterialTheme.colorScheme.outline
+                                selectedContainerColor = type.containerColor(),
+                                selectedLabelColor = onActivityContainerColor(),
+                                containerColor = if (shouldShowColor) type.containerColor() else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                labelColor = if (shouldShowColor) onActivityContainerColor() else MaterialTheme.colorScheme.outline
                             ),
                             modifier = Modifier.height(32.dp)
                         )
@@ -345,14 +348,40 @@ fun HistoryTextField(
 @Composable
 private fun MonthlyCalendarView(viewModel: HistoryViewModel, calDate: LocalDate, specDate: LocalDate?) {
     val allRuns by KmpDependencies.runRepository.getAllRuns().collectAsState(emptyList()) 
+    val sundayFirst by KmpDependencies.appSettings.weekStartsOnSundayFlow.collectAsState()
     
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             IconButton(onClick = { viewModel.shiftMonth(-1) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { viewModel.goToToday() }.padding(4.dp)) {
-                Text("${calDate.year} " + getMonthName(calDate.monthNumber), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
-                    Text("Today", fontSize = 8.sp, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(4.dp)) {
+                Text(
+                    "${calDate.year} " + getMonthName(calDate.monthNumber),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { viewModel.goToToday() }
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier.clip(CircleShape).clickable { viewModel.goToToday() }
+                    ) {
+                        Text("Today", fontSize = 9.sp, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = CircleShape,
+                        modifier = Modifier.clip(CircleShape).clickable { KmpDependencies.appSettings.weekStartsOnSunday = !sundayFirst }
+                    ) {
+                        Text(
+                            text = stringResource(if (sundayFirst) Res.string.history_week_start_sunday else Res.string.history_week_start_monday),
+                            fontSize = 9.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
             IconButton(onClick = { viewModel.shiftMonth(1) }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, null) }
@@ -364,11 +393,11 @@ private fun MonthlyCalendarView(viewModel: HistoryViewModel, calDate: LocalDate,
              if ((calDate.year % 4 == 0 && calDate.year % 100 != 0) || calDate.year % 400 == 0) 29 else 28
         } else if (calDate.monthNumber in listOf(4, 6, 9, 11)) 30 else 31
         
-        val dayOfWeekOffset = (firstDayOfMonth.dayOfWeek.ordinal + 0) % 7 // Monday = 0
+        val dayOfWeekOffset = WeekUtils.columnOf(firstDayOfMonth.dayOfWeek, sundayFirst)
         
         Column {
             Row(modifier = Modifier.fillMaxWidth()) {
-                listOf("M","T","W","T","F","S","S").forEach { Text(it, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline) }
+                WeekUtils.orderedDays(sundayFirst).map { it.name.take(1) }.forEach { Text(it, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline) }
             }
             var day = 1
             for (week in 0..5) {
@@ -404,7 +433,7 @@ private fun MonthlyCalendarView(viewModel: HistoryViewModel, calDate: LocalDate,
                                         color = when {
                                             isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
                                             hasRuns -> Color.White
-                                            else -> Color(IronColors.TEXT_ON_PASTEL)
+                                            else -> MaterialTheme.colorScheme.onSurface
                                         }
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -425,17 +454,41 @@ private fun MonthlyCalendarView(viewModel: HistoryViewModel, calDate: LocalDate,
 @Composable
 private fun WeeklyCalendarView(viewModel: HistoryViewModel, calDate: LocalDate, specDate: LocalDate?) {
     val allRuns by KmpDependencies.runRepository.getAllRuns().collectAsState(emptyList())
+    val sundayFirst by KmpDependencies.appSettings.weekStartsOnSundayFlow.collectAsState()
     
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             IconButton(onClick = { viewModel.shiftWeek(-1) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
             
-            val dayOffset = calDate.dayOfWeek.ordinal
-            val weekStart = calDate.minus(dayOffset, DateTimeUnit.DAY)
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { viewModel.goToToday() }.padding(4.dp)) {
-                Text("Week of ${weekStart.monthNumber}/${weekStart.dayOfMonth}", style = MaterialTheme.typography.labelLarge)
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
-                    Text("Today", fontSize = 8.sp, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+            val weekStart = WeekUtils.weekStart(calDate, sundayFirst)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(4.dp)) {
+                Text(
+                    "Week of ${weekStart.monthNumber}/${weekStart.dayOfMonth}",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clickable { viewModel.goToToday() }
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier.clip(CircleShape).clickable { viewModel.goToToday() }
+                    ) {
+                        Text("Today", fontSize = 9.sp, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = CircleShape,
+                        modifier = Modifier.clip(CircleShape).clickable { KmpDependencies.appSettings.weekStartsOnSunday = !sundayFirst }
+                    ) {
+                        Text(
+                            text = stringResource(if (sundayFirst) Res.string.history_week_start_sunday else Res.string.history_week_start_monday),
+                            fontSize = 9.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
 
@@ -443,8 +496,7 @@ private fun WeeklyCalendarView(viewModel: HistoryViewModel, calDate: LocalDate, 
         }
 
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            val dayOffset = calDate.dayOfWeek.ordinal
-            val weekStart = calDate.minus(dayOffset, DateTimeUnit.DAY)
+            val weekStart = WeekUtils.weekStart(calDate, sundayFirst)
             
             for (i in 0..6) {
                 val date = weekStart.plus(i, DateTimeUnit.DAY)
@@ -478,7 +530,7 @@ private fun WeeklyCalendarView(viewModel: HistoryViewModel, calDate: LocalDate, 
                         color = when {
                             isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
                             hasRuns -> Color.White
-                            else -> Color(IronColors.TEXT_ON_PASTEL)
+                            else -> MaterialTheme.colorScheme.onSurface
                         }
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -499,8 +551,8 @@ private fun HistoryListItem(
     onRunSelected: (Long) -> Unit,
     onDelete: () -> Unit,
 ) {
-    val bgColor = run.type.getPastelColor()
-    val contentColor = Color(IronColors.TEXT_ON_PASTEL)
+    val bgColor = run.type.containerColor()
+    val contentColor = onActivityContainerColor()
 
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clickable { onRunSelected(run.id) },

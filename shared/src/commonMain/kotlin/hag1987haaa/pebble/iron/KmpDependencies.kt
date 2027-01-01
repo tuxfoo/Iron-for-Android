@@ -7,6 +7,8 @@ import hag1987haaa.pebble.iron.domain.ble.BleScanner
 import hag1987haaa.pebble.iron.domain.ble.BleHeartRateManager
 import hag1987haaa.pebble.iron.domain.ble.BleCscManager
 import hag1987haaa.pebble.iron.domain.ble.BlePowerManager
+import hag1987haaa.pebble.iron.domain.security.SecretStorage
+import hag1987haaa.pebble.iron.domain.ski.PisteFetcher
 
 object KmpDependencies {
     private var _trackerEngine: RunTrackerEngine? = null
@@ -16,6 +18,8 @@ object KmpDependencies {
     private var _bleHeartRateManager: BleHeartRateManager? = null
     private var _bleCscManager: BleCscManager? = null
     private var _blePowerManager: BlePowerManager? = null
+    private var _secretStorage: SecretStorage? = null
+    private var _pisteFetcher: PisteFetcher? = null
     
     val runRepository: RunRepository
         get() = _runRepository ?: throw IllegalStateException("Not initialized")
@@ -38,6 +42,13 @@ object KmpDependencies {
     val blePowerManager: BlePowerManager?
         get() = _blePowerManager
 
+    val secretStorage: SecretStorage?
+        get() = _secretStorage
+
+    /** OpenStreetMap piste / lift lookup for ski sessions; null where unsupported. */
+    val pisteFetcher: PisteFetcher?
+        get() = _pisteFetcher
+
     fun setup(
         repository: RunRepository,
         engine: RunTrackerEngine,
@@ -45,7 +56,9 @@ object KmpDependencies {
         bleScanner: BleScanner? = null,
         bleHeartRateManager: BleHeartRateManager? = null,
         bleCscManager: BleCscManager? = null,
-        blePowerManager: BlePowerManager? = null
+        blePowerManager: BlePowerManager? = null,
+        secretStorage: SecretStorage? = null,
+        pisteFetcher: PisteFetcher? = null,
     ) {
         _runRepository = repository
         _trackerEngine = engine
@@ -54,5 +67,7 @@ object KmpDependencies {
         _bleHeartRateManager = bleHeartRateManager
         _bleCscManager = bleCscManager
         _blePowerManager = blePowerManager
+        _secretStorage = secretStorage
+        _pisteFetcher = pisteFetcher
     }
 }

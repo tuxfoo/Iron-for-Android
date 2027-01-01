@@ -35,7 +35,9 @@ import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.tracker.RunStatus
 import hag1987haaa.pebble.iron.domain.tracker.RunState
 import hag1987haaa.pebble.iron.presentation.*
+import hag1987haaa.pebble.iron.util.SkiRunAnalyzer
 import hag1987haaa.pebble.iron.theme.IronColors
+import hag1987haaa.pebble.iron.theme.IronTheme
 import hag1987haaa.pebble.iron.util.toActivePlannedCourses
 import hag1987haaa.pebble.iron.util.toActivePlannedPoints
 import hag1987haaa.pebble.iron.util.getDisplayName
@@ -81,7 +83,8 @@ fun App(actions: AppActions) {
         }
     }
 
-    MaterialTheme {
+    val themeMode by KmpDependencies.appSettings.themeModeFlow.collectAsState()
+    IronTheme(themeMode) {
         NavHost(navController = navController, startDestination = "main") {
             composable(
                 route = "main?tab={tab}",
@@ -267,6 +270,13 @@ fun RunScreen(actions: AppActions) {
         }
     }
 
+    // Downhill: number the runs on the map instead of marking every km / mile.
+    val liveRunMarkers = remember(stats.activityType, stats.skiSummary, stats.route) {
+        if (!SkiRunAnalyzer.isDownhillActivity(stats.activityType)) null
+        else stats.skiSummary?.runs?.mapNotNull { r ->
+            stats.route.getOrNull(r.startIndex)?.let { p -> MapNumberMarker(p.latitude, p.longitude, r.number, "#${r.number}") }
+        } ?: emptyList()
+    }
     val currentBearing = stats.route.lastOrNull()?.bearing?.toFloat() ?: 0f
     val mapRotation = if (isHeadingUp) currentBearing else 0f
 
@@ -296,7 +306,8 @@ fun RunScreen(actions: AppActions) {
                         isPrivacyMode = isPrivacyMode,
                         isAutoCenter = isAutoCenter,
                         zoomToTrackKey = zoomToTrackKey,
-                        mapRotation = mapRotation
+                        mapRotation = mapRotation,
+                        numberMarkers = liveRunMarkers,
                     )
                     
                     FilledIconButton(
@@ -516,9 +527,10 @@ fun RunScreen(actions: AppActions) {
                     }
                 }
 
-                // 前面層: ソースインジケーター
+                // 前面層: ソースインジケーター（通常画面では中央メトリクスと重複する数値を省略）
                 SourceIndicatorList(
                     stats = stats,
+                    showValues = false,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(top = 64.dp, start = 8.dp)
@@ -563,7 +575,8 @@ fun RunScreen(actions: AppActions) {
                     isPrivacyMode = isPrivacyMode,
                     isAutoCenter = isAutoCenter,
                     zoomToTrackKey = zoomToTrackKey,
-                    mapRotation = mapRotation
+                    mapRotation = mapRotation,
+                    numberMarkers = liveRunMarkers,
                 )
 
                 Surface(
@@ -634,6 +647,7 @@ fun RunScreen(actions: AppActions) {
 
                 SourceIndicatorList(
                     stats = stats,
+                    showValues = true,
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .padding(start = 16.dp)
@@ -740,7 +754,14 @@ private fun PrivacyBadge(
 }
 
 @Composable
-private fun SourceIndicatorList(stats: hag1987haaa.pebble.iron.domain.tracker.RunStatistics, modifier: Modifier = Modifier) {
+private fun SourceIndicatorList(
+    stats: hag1987haaa.pebble.iron.domain.tracker.RunStatistics,
+    showValues: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val def = hag1987haaa.pebble.iron.domain.model.WorkoutTypeRegistry.getDefinition(stats.activityType)
+    val isStepBased = def.stepCadenceWindowSec > 0
+
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -749,29 +770,33 @@ private fun SourceIndicatorList(stats: hag1987haaa.pebble.iron.domain.tracker.Ru
         SourceBadge(
             icon = if (stats.hrSource == "BLE") Icons.Default.Bluetooth else Icons.Default.Watch,
             label = stats.hrSource,
-            value = if (stats.currentHeartRate != null && stats.currentHeartRate!! > 0) stats.currentHeartRate.toString() else null,
+            value = if (showValues && (stats.currentHeartRate ?: 0) > 0) stats.currentHeartRate.toString() else null,
             isActive = (stats.currentHeartRate ?: 0) > 0,
             activeColor = if (stats.hrSource == "BLE") Color(IronColors.HEART_RATE_PINK) else MaterialTheme.colorScheme.primary
         )
-        SourceBadge(
-            icon = Icons.Default.GpsFixed,
-            label = "GPS",
-            value = if (stats.hasGpsFix) "FIX" else null,
-            isActive = stats.hasGpsFix,
-            activeColor = MaterialTheme.colorScheme.primary
-        )
-        SourceBadge(
-            icon = Icons.Default.DirectionsRun,
-            label = "Watch",
-            value = if (stats.steps > 0) stats.steps.toString() else null,
-            isActive = stats.steps > 0,
-            activeColor = MaterialTheme.colorScheme.secondary
-        )
+        if (def.usesGps) {
+            SourceBadge(
+                icon = Icons.Default.GpsFixed,
+                label = "GPS",
+                value = if (stats.hasGpsFix) "FIX" else null,
+                isActive = stats.hasGpsFix,
+                activeColor = MaterialTheme.colorScheme.primary
+            )
+        }
+        if (isStepBased) {
+            SourceBadge(
+                icon = Icons.Default.DirectionsRun,
+                label = "Watch",
+                value = if (showValues && stats.steps > 0) stats.steps.toString() else null,
+                isActive = stats.steps > 0,
+                activeColor = MaterialTheme.colorScheme.secondary
+            )
+        }
         if (stats.isBleCscActive || stats.currentCadence != null) {
             SourceBadge(
                 icon = Icons.Default.DirectionsBike,
                 label = "CSC",
-                value = stats.currentCadence?.let { "$it" },
+                value = if (showValues) stats.currentCadence?.let { "$it" } else null,
                 isActive = stats.isBleCscActive,
                 activeColor = MaterialTheme.colorScheme.primary
             )
@@ -780,7 +805,7 @@ private fun SourceIndicatorList(stats: hag1987haaa.pebble.iron.domain.tracker.Ru
             SourceBadge(
                 icon = Icons.Default.Bolt,
                 label = "PWR",
-                value = stats.currentPower?.let { "$it" },
+                value = if (showValues) stats.currentPower?.let { "$it" } else null,
                 isActive = stats.isBlePowerActive,
                 activeColor = Color(0xFFFFB300)
             )

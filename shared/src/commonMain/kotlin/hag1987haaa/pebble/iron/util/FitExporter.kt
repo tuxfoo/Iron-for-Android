@@ -9,14 +9,16 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
- * Pure-Kotlin Garmin FIT 2.0 Activity binary encoder (Beta).
+ * Pure-Kotlin Garmin FIT 2.0 Activity binary encoder.
  *
  * Encodes:
  * - 14-byte FIT header with header CRC-16
  * - file_id (mesg 0)
- * - event (mesg 21): timer start / stop_all
+ * - event (mesg 21): timer start / stop_all (including mid-workout manual & auto-pause segments)
  * - record (mesg 20): timestamp, optional position_lat/position_long (omitted for indoor),
- *   distance, altitude, speed, heart_rate, cadence, power
+ *   distance, altitude, speed, heart_rate, cadence, fractional_cadence, power
+ *   (step-based sports derive cadence from steps when sensor cadence is absent and encode
+ *    per-foot strides/min + fractional_cadence per Garmin FIT spec)
  * - lap (mesg 19)
  * - session (mesg 18) with exact FIT sport & sub_sport for all 18 workout types
  * - activity (mesg 34)
@@ -58,7 +60,7 @@ object FitExporter {
 
     private val CRC_TABLE = intArrayOf(
         0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401,
-        0xA001, 0x6C00, 0x7800, 0xB400, 0x5000, 0x9C01, 0x8801, 0x4400,
+        0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400,
     )
 
     private data class FieldDef(
@@ -153,10 +155,71 @@ object FitExporter {
         writeByte(localNum and 0x0F)
     }
 
+    private fun encodeCadence(fitCadence: Double?): Pair<Int, Int> {
+        if (fitCadence == null || !fitCadence.isFinite() || fitCadence < 0.0) {
+            return INVALID_UINT8 to INVALID_UINT8
+        }
+        val clamped = fitCadence.coerceIn(0.0, 254.0)
+        val whole = clamped.toInt()
+        val frac = ((clamped - whole) * 128.0).roundToInt().coerceIn(0, 127)
+        return whole to frac
+    }
+
+    /**
+     * Derives two-foot running/walking cadence (spm) from cumulative step counts using a
+     * trailing window up to [windowSec] seconds, never crossing a pause (`isSegmentStart`) boundary.
+     */
+    private fun computeStepCadencesSpm(
+        route: List<hag1987haaa.pebble.iron.domain.model.LocationPoint>,
+        windowSec: Int,
+    ): List<Double?> {
+        if (windowSec <= 0 || route.size < 2) return List(route.size) { null }
+        val result = MutableList<Double?>(route.size) { null }
+        var segStartIdx = 0
+        for (i in route.indices) {
+            val cur = route[i]
+            if (i > 0 && cur.isSegmentStart) {
+                segStartIdx = i
+            }
+            val curSteps = cur.steps ?: continue
+            if (i == segStartIdx) continue
+            val curSec = cur.timestamp.epochSeconds
+            val targetSec = curSec - windowSec
+            var prevIdx = i - 1
+            while (prevIdx > segStartIdx && route[prevIdx].timestamp.epochSeconds > targetSec) {
+                prevIdx--
+            }
+            val prev = route[prevIdx]
+            val prevSteps = prev.steps ?: continue
+            val dtSec = curSec - prev.timestamp.epochSeconds
+            val stepDiff = curSteps - prevSteps
+            if (dtSec >= 3L && stepDiff >= 0) {
+                result[i] = (stepDiff.toDouble() / dtSec.toDouble() * 60.0).coerceIn(0.0, 250.0)
+            }
+        }
+        return result
+    }
+
     fun export(rawRun: RunActivity): ByteArray {
         val run = rawRun.withSanitizedTimestamps()
         val def = WorkoutTypeRegistry.getDefinition(run.type)
         val hasGps = run.route.hasValidGpsRoute()
+        val isStepBasedCadence = def.stepCadenceWindowSec > 0
+
+        val derivedStepCadencesSpm = if (isStepBasedCadence) {
+            computeStepCadencesSpm(run.route, def.stepCadenceWindowSec)
+        } else {
+            emptyList()
+        }
+
+        val recordCadenceFitValues: List<Double?> = run.route.mapIndexed { idx, pt ->
+            val rawCad = pt.cadence?.toDouble() ?: derivedStepCadencesSpm.getOrNull(idx)
+            when {
+                rawCad == null || !rawCad.isFinite() || rawCad < 0.0 -> null
+                isStepBasedCadence -> rawCad / 2.0
+                else -> rawCad
+            }
+        }
 
         val startTs = toFitTimestamp(run.startTime)
         val endInstant = run.endTime ?: Instant.fromEpochSeconds(run.startTime.epochSeconds + run.durationSeconds.coerceAtLeast(1L))
@@ -164,12 +227,24 @@ object FitExporter {
         val elapsedMs = ((endInstant.toEpochMilliseconds() - run.startTime.toEpochMilliseconds()).coerceAtLeast(1000L))
         val timerMs = (run.durationSeconds.coerceAtLeast(1L) * 1000L)
         val totalDistanceCm = (run.distanceMeters.coerceAtLeast(0.0) * 100.0).roundToLong()
+        val avgSpeedEncoded = if (run.distanceMeters > 0.0 && run.durationSeconds > 0L) {
+            ((run.distanceMeters / run.durationSeconds.toDouble()) * 1000.0).roundToInt().coerceIn(0, 65534)
+        } else {
+            INVALID_UINT16
+        }
         val totalCalories = run.calories?.roundToInt()?.coerceIn(0, 65534) ?: INVALID_UINT16
         val totalAscent = run.elevationGain?.roundToInt()?.coerceIn(0, 65534) ?: INVALID_UINT16
         val avgHr = run.avgHeartRate?.roundToInt()?.coerceIn(1, 254) ?: INVALID_UINT8
         val maxHr = run.maxHeartRate?.roundToInt()?.coerceIn(1, 254) ?: INVALID_UINT8
-        val avgCad = run.avgCadence?.roundToInt()?.coerceIn(0, 254) ?: INVALID_UINT8
-        val maxCad = run.maxCadence?.roundToInt()?.coerceIn(0, 254) ?: INVALID_UINT8
+
+        val positiveRecordFitCadences = recordCadenceFitValues.filterNotNull().filter { it > 0.0 }
+        val avgCadFitValue: Double? = run.avgCadence?.let { if (isStepBasedCadence) it / 2.0 else it }
+            ?: positiveRecordFitCadences.takeIf { it.isNotEmpty() }?.average()
+        val maxCadFitValue: Double? = run.maxCadence?.let { if (isStepBasedCadence) it / 2.0 else it }
+            ?: positiveRecordFitCadences.maxOrNull()
+        val (avgCad, avgFracCad) = encodeCadence(avgCadFitValue)
+        val (maxCad, maxFracCad) = encodeCadence(maxCadFitValue)
+
         val avgPow = run.avgPower?.roundToInt()?.coerceIn(0, 65534) ?: INVALID_UINT16
         val maxPow = run.maxPower?.roundToInt()?.coerceIn(0, 65534) ?: INVALID_UINT16
 
@@ -216,7 +291,8 @@ object FitExporter {
             add(FieldDef(2, 2, TYPE_UINT16)) // altitude ((m + 500) * 5)
             add(FieldDef(6, 2, TYPE_UINT16)) // speed (m/s * 1000)
             add(FieldDef(3, 1, TYPE_UINT8))  // heart_rate (bpm)
-            add(FieldDef(4, 1, TYPE_UINT8))  // cadence (rpm/spm)
+            add(FieldDef(4, 1, TYPE_UINT8))  // cadence (rpm or per-foot strides/min)
+            add(FieldDef(53, 1, TYPE_UINT8)) // fractional_cadence (scale 128)
             add(FieldDef(7, 2, TYPE_UINT16)) // power (watts)
         }
         data.writeDefinition(LOCAL_RECORD, MESG_RECORD, recordFields)
@@ -225,9 +301,27 @@ object FitExporter {
         var prevLat: Double? = null
         var prevLon: Double? = null
         var prevTimeMs: Long? = null
+        var prevFitTs: Long? = null
 
-        for (pt in run.route) {
+        for ((idx, pt) in run.route.withIndex()) {
             val ptTimeMs = pt.timestamp.toEpochMilliseconds()
+            val curFitTs = toFitTimestamp(pt.timestamp)
+
+            // Emit timer stop/start events across manual & auto-pause segment boundaries
+            if (idx > 0 && pt.isSegmentStart && prevFitTs != null && curFitTs > prevFitTs) {
+                data.writeDataHeader(LOCAL_EVENT)
+                data.writeUInt32LE(prevFitTs)
+                data.writeByte(0) // event = timer
+                data.writeByte(4) // event_type = stop_all
+                data.writeByte(0)
+
+                data.writeDataHeader(LOCAL_EVENT)
+                data.writeUInt32LE(curFitTs)
+                data.writeByte(0) // event = timer
+                data.writeByte(0) // event_type = start
+                data.writeByte(0)
+            }
+
             if (hasGps && pt.hasValidGpsCoordinate()) {
                 if (!pt.isSegmentStart && prevLat != null && prevLon != null) {
                     accumulatedMeters += LocationUtils.calculateDistance(prevLat, prevLon, pt.latitude, pt.longitude)
@@ -242,9 +336,10 @@ object FitExporter {
                 }
             }
             prevTimeMs = ptTimeMs
+            prevFitTs = curFitTs
 
             data.writeDataHeader(LOCAL_RECORD)
-            data.writeUInt32LE(toFitTimestamp(pt.timestamp))
+            data.writeUInt32LE(curFitTs)
             if (hasGps) {
                 if (pt.hasValidGpsCoordinate()) {
                     data.writeSInt32LE(degreesToSemicircles(pt.latitude))
@@ -273,16 +368,18 @@ object FitExporter {
             val hrEncoded = pt.heartRate?.takeIf { it in 1..254 } ?: INVALID_UINT8
             data.writeByte(hrEncoded)
 
-            val cadEncoded = pt.cadence?.takeIf { it in 0..254 } ?: INVALID_UINT8
+            val (cadEncoded, fracCadEncoded) = encodeCadence(recordCadenceFitValues[idx])
             data.writeByte(cadEncoded)
+            data.writeByte(fracCadEncoded)
 
             val powEncoded = pt.power?.takeIf { it in 0..65534 } ?: INVALID_UINT16
             data.writeUInt16LE(powEncoded)
         }
 
-        // 4. event — timer stop_all
+        // 4. event — timer stop_all (use last recorded point timestamp so paused wait before Finish doesn't inflate active time)
+        val finalTimerStopTs = prevFitTs?.coerceIn(startTs, endTs) ?: endTs
         data.writeDataHeader(LOCAL_EVENT)
-        data.writeUInt32LE(endTs)
+        data.writeUInt32LE(finalTimerStopTs)
         data.writeByte(0)
         data.writeByte(4)
         data.writeByte(0)
@@ -295,10 +392,13 @@ object FitExporter {
             FieldDef(8, 4, TYPE_UINT32),   // total_timer_time (ms)
             FieldDef(9, 4, TYPE_UINT32),   // total_distance (cm)
             FieldDef(11, 2, TYPE_UINT16),  // total_calories
+            FieldDef(13, 2, TYPE_UINT16),  // avg_speed (m/s * 1000)
             FieldDef(15, 1, TYPE_UINT8),   // avg_heart_rate
             FieldDef(16, 1, TYPE_UINT8),   // max_heart_rate
             FieldDef(17, 1, TYPE_UINT8),   // avg_cadence
             FieldDef(18, 1, TYPE_UINT8),   // max_cadence
+            FieldDef(80, 1, TYPE_UINT8),   // avg_fractional_cadence (scale 128)
+            FieldDef(81, 1, TYPE_UINT8),   // max_fractional_cadence (scale 128)
             FieldDef(19, 2, TYPE_UINT16),  // avg_power
             FieldDef(20, 2, TYPE_UINT16),  // max_power
             FieldDef(21, 2, TYPE_UINT16),  // total_ascent
@@ -316,10 +416,13 @@ object FitExporter {
         data.writeUInt32LE(timerMs)
         data.writeUInt32LE(totalDistanceCm)
         data.writeUInt16LE(totalCalories)
+        data.writeUInt16LE(avgSpeedEncoded)
         data.writeByte(avgHr)
         data.writeByte(maxHr)
         data.writeByte(avgCad)
         data.writeByte(maxCad)
+        data.writeByte(avgFracCad)
+        data.writeByte(maxFracCad)
         data.writeUInt16LE(avgPow)
         data.writeUInt16LE(maxPow)
         data.writeUInt16LE(totalAscent)
@@ -337,10 +440,13 @@ object FitExporter {
             FieldDef(8, 4, TYPE_UINT32),   // total_timer_time (ms)
             FieldDef(9, 4, TYPE_UINT32),   // total_distance (cm)
             FieldDef(11, 2, TYPE_UINT16),  // total_calories
+            FieldDef(14, 2, TYPE_UINT16),  // avg_speed (m/s * 1000)
             FieldDef(16, 1, TYPE_UINT8),   // avg_heart_rate
             FieldDef(17, 1, TYPE_UINT8),   // max_heart_rate
             FieldDef(18, 1, TYPE_UINT8),   // avg_cadence
             FieldDef(19, 1, TYPE_UINT8),   // max_cadence
+            FieldDef(92, 1, TYPE_UINT8),   // avg_fractional_cadence (scale 128)
+            FieldDef(93, 1, TYPE_UINT8),   // max_fractional_cadence (scale 128)
             FieldDef(20, 2, TYPE_UINT16),  // avg_power
             FieldDef(21, 2, TYPE_UINT16),  // max_power
             FieldDef(22, 2, TYPE_UINT16),  // total_ascent
@@ -361,10 +467,13 @@ object FitExporter {
         data.writeUInt32LE(timerMs)
         data.writeUInt32LE(totalDistanceCm)
         data.writeUInt16LE(totalCalories)
+        data.writeUInt16LE(avgSpeedEncoded)
         data.writeByte(avgHr)
         data.writeByte(maxHr)
         data.writeByte(avgCad)
         data.writeByte(maxCad)
+        data.writeByte(avgFracCad)
+        data.writeByte(maxFracCad)
         data.writeUInt16LE(avgPow)
         data.writeUInt16LE(maxPow)
         data.writeUInt16LE(totalAscent)
@@ -412,7 +521,8 @@ object FitExporter {
         out.writeUInt16LE(headerCrc)
 
         out.writeBytes(payload)
-        val fileCrc = computeCrc16(payload, 0, payload.size)
+        val fileBytesWithoutCrc = out.toByteArray()
+        val fileCrc = computeCrc16(fileBytesWithoutCrc, 0, fileBytesWithoutCrc.size)
         out.writeUInt16LE(fileCrc)
 
         return out.toByteArray()

@@ -19,6 +19,8 @@ interface AppActions {
     fun shareRunData(run: RunActivity, format: String) // ファイルを共有 (format: "gpx" or "tcx")
     fun exportData() // 全データをエクスポート
     fun importData() // バックアップからインポート
+    val isOverlayPermissionGranted: kotlinx.coroutines.flow.StateFlow<Boolean>
+        get() = kotlinx.coroutines.flow.MutableStateFlow(true)
     fun requestOverlayPermission() // 「他のアプリの上に重ねて表示」権限
     fun selectAutoExportFolder(format: String) // 自動エクスポート先フォルダ選択 (format: "gpx" or "tcx")
     fun openAutoExportFolder(format: String) // 自動エクスポート先フォルダを開く
@@ -26,4 +28,14 @@ interface AppActions {
     fun requestSensorPermissions(onResult: (Boolean) -> Unit) // 身体センサー・活動権限のリクエスト
     fun copyToClipboard(text: String, label: String = "Intent Action") // クリップボードへのコピー
     fun pickGpxFile(onGpxLoaded: (content: String) -> Unit) // GPXファイルの選択・読み込み
+    fun openLocationInMaps(latitude: Double, longitude: Double, label: String = "") {} // 外部マップアプリで指定地点を開く
+
+    // Intervals.icu BYOK integration (Experimental / Hidden, default OFF)
+    fun hasIntervalsIcuApiKey(): Boolean = false
+    fun saveIntervalsIcuApiKey(apiKey: String) {}
+    fun clearIntervalsIcuApiKey() {}
+    fun testIntervalsIcuConnection(overrideApiKey: String? = null, onComplete: (success: Boolean, message: String) -> Unit) {}
+    fun syncWithIntervalsIcu(runId: Long, onComplete: (success: Boolean, message: String?) -> Unit) {}
+    fun updateIntervalsIcuMetadata(runId: Long, onComplete: (success: Boolean, message: String?) -> Unit) {}
+    fun flushIntervalsIcuPending(onComplete: (syncedCount: Int, failedCount: Int) -> Unit) {}
 }

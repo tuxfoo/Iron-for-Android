@@ -303,6 +303,7 @@ class TrackingService : Service() {
 
                 // 1. まずデータベースへ即座に保存（Health Connect の応答待ちで保存が遅れたり UI 側と競合するのを防止）
                 val savedId = KmpDependencies.runRepository.saveRun(run)
+                KmpDependencies.trackerEngine.lastSavedRunId = savedId.takeIf { it > 0L }
 
                 // 2. Health Connect 同期を試行し、成功したら DB の healthConnectId を更新
                 var hcId: String? = null
@@ -322,6 +323,12 @@ class TrackingService : Service() {
                 } else {
                     emptyList()
                 }
+                val intervalsSyncStatus = try {
+                    AndroidDependencies.intervalsIcuSyncManager.syncNowOrEnqueueAutoSync(savedId)
+                } catch (e: Exception) {
+                    Log.e("TrackingService", "Intervals.icu auto-sync failed", e)
+                    hag1987haaa.pebble.iron.sync.IntervalsAutoSyncStatus.SKIPPED
+                }
 
                 // 4. 保存・連携・エクスポート完了のサマリー通知を送出（Pebbleへも転送）
                 WorkoutNotificationHelper.notifyWorkoutSaved(
@@ -330,6 +337,7 @@ class TrackingService : Service() {
                     mode = WorkoutNotificationHelper.SaveMode.NORMAL,
                     healthConnectSynced = hcId != null,
                     exportedFormats = exportedFormats,
+                    intervalsSyncStatus = intervalsSyncStatus,
                 )
 
                 // エンジンをリザルト表示モードへ移行
@@ -397,6 +405,7 @@ class TrackingService : Service() {
                 
                 // 1. まずデータベースへ即座に保存
                 val savedId = KmpDependencies.runRepository.saveRun(run)
+                KmpDependencies.trackerEngine.lastSavedRunId = savedId.takeIf { it > 0L }
 
                 // 2. Health Connect 同期を試行し、成功したら DB の healthConnectId を更新
                 var hcId: String? = null
@@ -416,6 +425,12 @@ class TrackingService : Service() {
                 } else {
                     emptyList()
                 }
+                val intervalsSyncStatus = try {
+                    AndroidDependencies.intervalsIcuSyncManager.syncNowOrEnqueueAutoSync(savedId)
+                } catch (e: Exception) {
+                    Log.e("TrackingService", "Intervals.icu auto-sync failed", e)
+                    hag1987haaa.pebble.iron.sync.IntervalsAutoSyncStatus.SKIPPED
+                }
 
                 // 4. 保存・連携・エクスポート完了のサマリー通知を送出（Pebbleへも転送）
                 WorkoutNotificationHelper.notifyWorkoutSaved(
@@ -424,6 +439,7 @@ class TrackingService : Service() {
                     mode = WorkoutNotificationHelper.SaveMode.NORMAL,
                     healthConnectSynced = hcId != null,
                     exportedFormats = exportedFormats,
+                    intervalsSyncStatus = intervalsSyncStatus,
                 )
 
                 // トラッキングリセット

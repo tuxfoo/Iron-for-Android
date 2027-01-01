@@ -83,13 +83,13 @@ fun LicenseScreen(onBack: () -> Unit) {
             "SQLCipher",
             "Copyright (c) 2008-2024 Zetetic LLC",
             "BSD 3-Clause License",
-            BSD_LICENSE,
+            BSD_3_CLAUSE,
         ),
         LibraryLicense(
             "Nordic Android BLE Library & Scanner",
             "Copyright (c) 2018, Nordic Semiconductor",
             "BSD 3-Clause License",
-            BSD_LICENSE_NORDIC,
+            BSD_3_CLAUSE,
         ),
         LibraryLicense(
             "AndroidX & Google Libraries",
@@ -100,6 +100,18 @@ fun LicenseScreen(onBack: () -> Unit) {
         LibraryLicense(
             "Ktor",
             "Copyright 2018-2024 JetBrains s.r.o.",
+            "Apache License 2.0",
+            APACHE_2_0,
+        ),
+        LibraryLicense(
+            "OkHttp",
+            "Copyright 2019 Square, Inc.",
+            "Apache License 2.0",
+            APACHE_2_0,
+        ),
+        LibraryLicense(
+            "Okio",
+            "Copyright 2013 Square, Inc.",
             "Apache License 2.0",
             APACHE_2_0,
         )
@@ -136,7 +148,6 @@ fun LicenseScreen(onBack: () -> Unit) {
                             text = lib.licenseText,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(8.dp),
-                            maxLines = 10
                         )
                     }
                 }
@@ -159,14 +170,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-private const val BSD_LICENSE = """
-Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
-1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
-3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
-"""
-
-private const val BSD_LICENSE_NORDIC = """
+private const val BSD_3_CLAUSE = """
 Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
 
 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.

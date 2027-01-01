@@ -3,9 +3,11 @@ package hag1987haaa.pebble.iron.pebble
 import hag1987haaa.pebble.iron.domain.model.WorkoutTypeRegistry
 import hag1987haaa.pebble.iron.domain.model.hasValidGpsCoordinate
 import hag1987haaa.pebble.iron.domain.settings.AppSettings
+import hag1987haaa.pebble.iron.domain.settings.CockpitSlotType
 import hag1987haaa.pebble.iron.domain.tracker.RunStatistics
 import hag1987haaa.pebble.iron.domain.tracker.RunStatus
 import hag1987haaa.pebble.iron.util.LocationUtils
+import hag1987haaa.pebble.iron.util.SkiRunAnalyzer
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -86,10 +88,99 @@ internal object PebbleMetricsFormatter {
             15 -> Triple("2m PACE", calculateWindowedPace(stats, 120, settings.isMetric), unitStr)
             16 -> Triple("5m PACE", calculateWindowedPace(stats, 300, settings.isMetric), unitStr)
             17 -> Triple("10m PACE", calculateWindowedPace(stats, 600, settings.isMetric), unitStr)
+            // Skiing / snowboarding: vertical and distance count downhill runs only, never lift rides.
+            26 -> Triple("DESCENT", formatSkiVertical(stats.skiSummary?.totalVerticalDropMeters, settings.isMetric), if (settings.isMetric) "m" else "ft")
+            27 -> Triple("RUNS", (stats.skiSummary?.runCount ?: 0).toString(), "runs")
+            28 -> Triple("SKI DIST", formatDistance(stats.skiSummary?.totalRunDistanceMeters ?: 0.0, settings.isMetric), if (settings.isMetric) "km" else "mi")
+            29 -> Triple("MAX SPD", formatSkiSpeed(stats.skiSummary?.maxSpeedMps, settings.isMetric), if (settings.isMetric) "km/h" else "mph")
+            30 -> Triple("SLOPE", SkiRunAnalyzer.currentSlopeDegrees(stats.route)?.roundToInt()?.toString() ?: "--", "deg")
+            31 -> Triple("THIS RUN", formatSkiVertical(currentRunDropMeters(stats), settings.isMetric), if (settings.isMetric) "m" else "ft")
             99 -> Triple("", "DETAIL", "")
             else -> return null
         }
         return "$typeId,$name,$value,$unit"
+    }
+
+    /**
+     * 2x2 コックピット表示（中断中 / 終了画面 / 計測中 DETAIL 共通）用のペイロードを生成する。
+     * 形式: "id0,val0|id1,val1|id2,val2|id3,val3"
+     * CLOCK は Watch 側のローカル時計を使うため値を空文字で送り、無駄な通信を抑える。
+     */
+    fun generateCockpitDataString(stats: RunStatistics, settings: AppSettings): String {
+        val slots = CockpitSlotType.normalizeSlots(settings.getCockpitSlots(stats.activityType))
+        val downhill = SkiRunAnalyzer.isDownhillActivity(stats.activityType)
+        return slots.joinToString("|") { slotId ->
+            val slot = CockpitSlotType.fromId(slotId).let { if (downhill) downhillEquivalent(it) else it }
+            val value = formatCockpitSlotValue(slot, stats, settings)
+            "${slot.id},$value"
+        }
+    }
+
+    /**
+     * On ski / snowboard days, distance-and-pace slots show their downhill counterparts:
+     * vertical descent instead of distance, run count instead of steps, top speed instead of pace.
+     */
+    internal fun downhillEquivalent(slot: CockpitSlotType): CockpitSlotType = when (slot) {
+        CockpitSlotType.DISTANCE -> CockpitSlotType.SKI_DESCENT
+        CockpitSlotType.STEPS -> CockpitSlotType.SKI_RUNS
+        CockpitSlotType.AVG_PACE -> CockpitSlotType.SKI_MAX_SPEED
+        else -> slot
+    }
+
+    internal fun formatCockpitSlotValue(
+        slot: CockpitSlotType,
+        stats: RunStatistics,
+        settings: AppSettings
+    ): String {
+        val validHrs = stats.heartRates.filter { it > 0 }
+        return when (slot) {
+            CockpitSlotType.NONE -> ""
+            CockpitSlotType.DISTANCE -> formatDistance(stats.totalDistanceMeters, settings.isMetric)
+            CockpitSlotType.STEPS -> stats.steps.toString()
+            CockpitSlotType.HEART_RATE -> stats.currentHeartRate?.takeIf { it > 0 }?.toString() ?: "--"
+            CockpitSlotType.CLOCK -> ""
+            CockpitSlotType.AVG_HR -> if (validHrs.isNotEmpty()) validHrs.average().roundToInt().toString() else "--"
+            CockpitSlotType.MAX_HR -> validHrs.maxOrNull()?.toString() ?: "--"
+            CockpitSlotType.CALORIES -> stats.calories.toInt().toString()
+            CockpitSlotType.ELEVATION_GAIN -> {
+                val gain = if (settings.isMetric) stats.totalElevationGain.toInt() else (stats.totalElevationGain * 3.28084).toInt()
+                gain.toString()
+            }
+            CockpitSlotType.ALTITUDE -> {
+                val rawAlt = stats.route.lastOrNull()?.altitude ?: stats.currentLocation?.altitude
+                if (rawAlt != null) {
+                    val alt = if (settings.isMetric) rawAlt.toInt() else (rawAlt * 3.28084).toInt()
+                    alt.toString()
+                } else {
+                    "--"
+                }
+            }
+            CockpitSlotType.AVG_PACE -> formatPace(stats.totalDistanceMeters, stats.totalSeconds, settings.isMetric)
+            CockpitSlotType.AVG_SPEED -> formatSpeed(stats.totalDistanceMeters, stats.totalSeconds, settings.isMetric)
+            CockpitSlotType.AVG_POWER -> stats.avgPower?.roundToInt()?.toString() ?: "--"
+            CockpitSlotType.AVG_CADENCE -> (stats.nonZeroAvgCadence ?: stats.avgCadence)?.roundToInt()?.toString() ?: "--"
+            CockpitSlotType.SKI_DESCENT -> formatSkiVertical(stats.skiSummary?.totalVerticalDropMeters, settings.isMetric)
+            CockpitSlotType.SKI_RUNS -> (stats.skiSummary?.runCount ?: 0).toString()
+            CockpitSlotType.SKI_MAX_SPEED -> formatSkiSpeed(stats.skiSummary?.maxSpeedMps, settings.isMetric)
+        }
+    }
+
+    internal fun formatSkiVertical(meters: Double?, isMetric: Boolean): String {
+        if (meters == null || !meters.isFinite()) return "0"
+        val v = if (isMetric) meters else meters * 3.28084
+        return v.roundToInt().coerceAtLeast(0).toString()
+    }
+
+    internal fun formatSkiSpeed(mps: Double?, isMetric: Boolean): String {
+        if (mps == null || !mps.isFinite() || mps <= 0.0) return "0.0"
+        return formatSpeedValue(if (isMetric) mps * 3.6 else mps * 2.23694)
+    }
+
+    /** Drop of the run under way, or null while riding a lift / before the first run. */
+    private fun currentRunDropMeters(stats: RunStatistics): Double? {
+        val summary = stats.skiSummary ?: return null
+        if (SkiRunAnalyzer.completedRunCount(summary) >= summary.runCount) return null
+        return summary.runs.lastOrNull()?.verticalDropMeters
     }
 
     fun formatDistance(meters: Double, isMetric: Boolean): String {

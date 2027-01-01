@@ -36,4 +36,8 @@ object PebbleProtocolKeys {
     const val KEY_OFFLINE_SESSION = 10030u
     /** Watch battery: charge percent in the low byte, bit 8 = charging (sent by the watch app). */
     const val KEY_WATCH_BATTERY = 10031u
+    /** Voice memo transcription text sent from Pebble DictationSession during a workout. */
+    const val KEY_VOICE_NOTE = 10032u
+    /** 2x2 Cockpit slots payload ("id,val|id,val|id,val|id,val") for PAUSED/RESULT/DETAIL screens. */
+    const val KEY_COCKPIT_DATA = 10033u
 }

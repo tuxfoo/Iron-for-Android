@@ -10,9 +10,11 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
+import hag1987haaa.pebble.iron.KmpDependencies
 import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.model.HealthBodyMetrics
 import hag1987haaa.pebble.iron.domain.model.RunActivity
+import hag1987haaa.pebble.iron.util.ExternalNotesFormatter
 import hag1987haaa.pebble.iron.domain.model.toHealthConnectRoutePoints
 import kotlinx.datetime.toJavaInstant
 import java.time.Instant
@@ -287,6 +289,7 @@ class HealthConnectManager(private val context: Context) {
                 ActivityType.HIKING -> ExerciseSessionRecord.EXERCISE_TYPE_HIKING
                 ActivityType.KAYAKING -> ExerciseSessionRecord.EXERCISE_TYPE_PADDLING
                 ActivityType.ROWING -> ExerciseSessionRecord.EXERCISE_TYPE_ROWING
+                ActivityType.DOWNHILL_SKIING,
                 ActivityType.SKIING -> ExerciseSessionRecord.EXERCISE_TYPE_SKIING
                 ActivityType.SNOWBOARDING -> ExerciseSessionRecord.EXERCISE_TYPE_SNOWBOARDING
                 ActivityType.SUP -> ExerciseSessionRecord.EXERCISE_TYPE_PADDLING
@@ -311,7 +314,8 @@ class HealthConnectManager(private val context: Context) {
                     endZoneOffset = zoneOffset,
                     exerciseType = exerciseType,
                     title = (run.name ?: "Workout").ifBlank { "Workout" },
-                    notes = run.notes?.takeIf { it.isNotBlank() } ?: "Recorded via Iron for pebble",
+                    notes = ExternalNotesFormatter.format(run, KmpDependencies.appSettings)
+                        ?: "Recorded via Iron for pebble",
                     metadata = metadata,
                     exerciseRoute = route,
                 )

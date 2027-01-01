@@ -266,6 +266,12 @@ class AppSettings {
     var selectLongPressMode: LongPressMode = LongPressMode.MUSIC
     var downLongPressMode: LongPressMode = LongPressMode.MUSIC
 
+    // 音声メモ（ディクテーション）のスタンプ項目・通知設定
+    var voiceMemoIncludeClockTime: Boolean = true
+    var voiceMemoIncludeElapsedTime: Boolean = true
+    var voiceMemoIncludeDistance: Boolean = true
+    var isVoiceMemoNotificationEnabled: Boolean = true
+
     // 自動化・外部アプリ連携設定 (INTENTモード時に使用)
     var isAutomationEnabled: Boolean = false
     var isCommand50Enabled: Boolean = true
@@ -282,7 +288,37 @@ class AppSettings {
             _isAssistantIntegrationEnabled.value = value
             save()
         }
+
+    // Intervals.icu 連携（BYOK / 実験的機能・プライバシー保護のため初期値は完全無効 false）
+    // API キー自体は SecretStorage (AndroidKeyStore) のみに保存し、AppSettings には保持しない
+    private val _isIntervalsIcuEnabled = MutableStateFlow(value = false)
+    val isIntervalsIcuEnabledFlow: StateFlow<Boolean> = _isIntervalsIcuEnabled.asStateFlow()
+    var isIntervalsIcuEnabled: Boolean
+        get() = _isIntervalsIcuEnabled.value
+        set(value) {
+            _isIntervalsIcuEnabled.value = value
+            save()
+        }
+
+    private val _isIntervalsIcuAutoSyncEnabled = MutableStateFlow(value = false)
+    val isIntervalsIcuAutoSyncEnabledFlow: StateFlow<Boolean> = _isIntervalsIcuAutoSyncEnabled.asStateFlow()
+    var isIntervalsIcuAutoSyncEnabled: Boolean
+        get() = _isIntervalsIcuAutoSyncEnabled.value
+        set(value) {
+            _isIntervalsIcuAutoSyncEnabled.value = value
+            save()
+        }
     
+    // アプリ配色テーマ（システム / ライト / ダーク / AMOLED）
+    private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
+    val themeModeFlow: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+    var themeMode: ThemeMode
+        get() = _themeMode.value
+        set(value) {
+            _themeMode.value = value
+            save()
+        }
+
     private val _isPrivacyMapModeEnabled = MutableStateFlow(value = false)
     val isPrivacyMapModeEnabledFlow: StateFlow<Boolean> = _isPrivacyMapModeEnabled.asStateFlow()
     var isPrivacyMapModeEnabled: Boolean
@@ -296,6 +332,26 @@ class AppSettings {
         get() = _isDetailMapPinned.value
         set(value) {
             _isDetailMapPinned.value = value
+            save()
+        }
+
+    // スキー / スノーボード: OpenStreetMap からゲレンデ名・難易度・リフトを取得する
+    private val _isOsmPisteLookupEnabled = MutableStateFlow(value = true)
+    val isOsmPisteLookupEnabledFlow: StateFlow<Boolean> = _isOsmPisteLookupEnabled.asStateFlow()
+    var isOsmPisteLookupEnabled: Boolean
+        get() = _isOsmPisteLookupEnabled.value
+        set(value) {
+            _isOsmPisteLookupEnabled.value = value
+            save()
+        }
+
+    // スキー / スノーボード: 滑走（ラン）終了ごとに Pebble へ通知（距離ラップ通知の代わり）
+    private val _isSkiRunNotificationEnabled = MutableStateFlow(value = true)
+    val isSkiRunNotificationEnabledFlow: StateFlow<Boolean> = _isSkiRunNotificationEnabled.asStateFlow()
+    var isSkiRunNotificationEnabled: Boolean
+        get() = _isSkiRunNotificationEnabled.value
+        set(value) {
+            _isSkiRunNotificationEnabled.value = value
             save()
         }
 
@@ -531,7 +587,11 @@ class AppSettings {
     var hrSamplingInterval: Int = 0
 
     // 表示するワークアウト種別と並び順（Pebbleピッカー & ホーム画面のドロップダウンに反映）
-    private val defaultEnabledActivityTypes: List<String> = ActivityType.entries.map { it.name }
+    // Enum order, except Downhill Skiing (appended to the enum) sits next to XC Skiing.
+    private val defaultEnabledActivityTypes: List<String> = ActivityType.entries
+        .filter { it != ActivityType.DOWNHILL_SKIING }
+        .flatMap { if (it == ActivityType.SKIING) listOf(ActivityType.DOWNHILL_SKIING, it) else listOf(it) }
+        .map { it.name }
     private val _enabledActivityTypes = MutableStateFlow<List<String>>(defaultEnabledActivityTypes)
     val enabledActivityTypesFlow: StateFlow<List<String>> = _enabledActivityTypes.asStateFlow()
     var enabledActivityTypes: List<String>
@@ -572,6 +632,13 @@ class AppSettings {
     var lastSettingsTabName: String = "PHONE"
     var lastHistoryViewModeName: String = "SCROLL"
 
+    // 履歴カレンダーの週の始まり（false = 月曜, true = 日曜）
+    private val _weekStartsOnSunday = MutableStateFlow(false)
+    val weekStartsOnSundayFlow: StateFlow<Boolean> = _weekStartsOnSunday.asStateFlow()
+    var weekStartsOnSunday: Boolean
+        get() = _weekStartsOnSunday.value
+        set(value) { _weekStartsOnSunday.value = value }
+
     // BLE センサー設定
     var bleHeartRateDeviceAddress: String? = null // 下位互換用（現在選択中または最後に繋がったもの）
     var bleHeartRateDeviceName: String? = null
@@ -604,6 +671,69 @@ class AppSettings {
             _savedGpxCourses.value = value
             save()
         }
+
+    // コックピット2x2表示（中断中・終了画面・計測中DETAIL 共通）の4スロット設定（左上, 右上, 左下, 右下）
+    private val _cockpitSlots = MutableStateFlow(CockpitSlotType.DEFAULT_SLOTS)
+    val cockpitSlotsFlow: StateFlow<List<Int>> = _cockpitSlots.asStateFlow()
+    var cockpitSlots: List<Int>
+        get() = _cockpitSlots.value
+        set(value) {
+            _cockpitSlots.value = CockpitSlotType.normalizeSlots(value)
+            save()
+        }
+
+    fun setCockpitSlot(index: Int, slotId: Int) {
+        if (index !in 0 until CockpitSlotType.SLOT_COUNT) return
+        val updated = _cockpitSlots.value.toMutableList()
+        updated[index] = CockpitSlotType.fromId(slotId).id
+        cockpitSlots = updated
+    }
+
+    fun resetCockpitSlots() {
+        cockpitSlots = CockpitSlotType.DEFAULT_SLOTS
+    }
+
+    // アクティビティ別のコックピット設定（未設定の種目は上の共通設定を使う）
+    private val _activityCockpitSlots = MutableStateFlow<Map<String, List<Int>>>(emptyMap())
+    val activityCockpitSlotsFlow: StateFlow<Map<String, List<Int>>> = _activityCockpitSlots.asStateFlow()
+    var activityCockpitSlots: Map<String, List<Int>>
+        get() = _activityCockpitSlots.value
+        set(value) {
+            val validNames = ActivityType.entries.map { it.name }.toSet()
+            _activityCockpitSlots.value = value
+                .filterKeys { it in validNames }
+                .mapValues { (_, slots) -> CockpitSlotType.normalizeSlots(slots) }
+            save()
+        }
+
+    /** Cockpit slots for [activityType]: its own layout if it has one, otherwise the shared one. */
+    fun getCockpitSlots(activityType: ActivityType): List<Int> =
+        _activityCockpitSlots.value[activityType.name] ?: cockpitSlots
+
+    fun hasCustomCockpitSlots(activityType: ActivityType): Boolean =
+        _activityCockpitSlots.value.containsKey(activityType.name)
+
+    /** Changes one slot of [activityType]'s layout, starting it from the shared layout if needed. */
+    fun setCockpitSlot(activityType: ActivityType, index: Int, slotId: Int) {
+        if (index !in 0 until CockpitSlotType.SLOT_COUNT) return
+        val updated = getCockpitSlots(activityType).toMutableList()
+        updated[index] = CockpitSlotType.fromId(slotId).id
+        activityCockpitSlots = activityCockpitSlots + (activityType.name to updated)
+    }
+
+    /** Drops [activityType]'s own layout so it follows the shared one again. */
+    fun clearCockpitSlots(activityType: ActivityType) {
+        if (!hasCustomCockpitSlots(activityType)) return
+        activityCockpitSlots = activityCockpitSlots - activityType.name
+    }
+
+    // バックアップ復元などの一括更新を ViewModel へ通知するリビジョンカウンタ
+    private val _settingsRevision = MutableStateFlow(0)
+    val settingsRevisionFlow: StateFlow<Int> = _settingsRevision.asStateFlow()
+
+    fun notifyBulkSettingsRestored() {
+        _settingsRevision.value += 1
+    }
 
     // プラットフォーム固有の保存処理用コールバック
     var onSettingsChanged: (() -> Unit)? = null

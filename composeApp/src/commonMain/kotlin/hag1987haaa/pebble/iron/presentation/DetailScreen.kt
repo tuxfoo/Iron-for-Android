@@ -31,13 +31,28 @@ import hag1987haaa.pebble.iron.*
 import hag1987haaa.pebble.iron.domain.model.ActivityType
 import hag1987haaa.pebble.iron.domain.model.RunActivity
 import hag1987haaa.pebble.iron.domain.model.WeatherCondition
+import hag1987haaa.pebble.iron.domain.model.WorkoutTypeRegistry
 import hag1987haaa.pebble.iron.domain.model.hasValidGpsCoordinate
 import hag1987haaa.pebble.iron.domain.model.hasValidGpsRoute
+import hag1987haaa.pebble.iron.util.VoiceNotePin
+import hag1987haaa.pebble.iron.util.VoiceNotePinResolver
 import hag1987haaa.pebble.iron.domain.tracker.RunStatus
 import hag1987haaa.pebble.iron.domain.tracker.RunState
 import hag1987haaa.pebble.iron.presentation.components.SimpleLineChart
 import hag1987haaa.pebble.iron.presentation.components.SimpleBarChart
 import hag1987haaa.pebble.iron.presentation.components.SplitsTable
+import hag1987haaa.pebble.iron.presentation.components.SkiRunsTable
+import hag1987haaa.pebble.iron.util.SkiRunEditor
+import hag1987haaa.pebble.iron.util.SkiRunEdits
+import hag1987haaa.pebble.iron.presentation.components.SkiSummaryCard
+import hag1987haaa.pebble.iron.presentation.components.formatVertical
+import hag1987haaa.pebble.iron.domain.ski.OverpassSkiQuery
+import hag1987haaa.pebble.iron.domain.ski.PisteMatcher
+import hag1987haaa.pebble.iron.domain.ski.SkiOsmEnrichment
+import hag1987haaa.pebble.iron.util.SkiRunAnalyzer
+import hag1987haaa.pebble.iron.util.SkiSessionSummary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import hag1987haaa.pebble.iron.presentation.components.WorkoutWeatherNotesCard
 import hag1987haaa.pebble.iron.presentation.components.formatTemperatureInput
 import hag1987haaa.pebble.iron.presentation.components.formatWindSpeedInput
@@ -380,6 +395,95 @@ fun DetailScreen(runId: Long, actions: AppActions, onBack: () -> Unit) {
                 }
                 val run = previewRepairResult?.let { rawRun.copy(route = it.repairedRoute) } ?: rawRun
                 val hasGpsRoute = remember(run.route) { run.route.hasValidGpsRoute() }
+                val voiceNotePins = remember(run.notes, run.route) { VoiceNotePinResolver.resolve(run.notes, run.route) }
+
+                // Skiing / snowboarding: split by runs, lift rides discarded, optionally named via OpenStreetMap.
+                val isDownhill = SkiRunAnalyzer.isDownhillActivity(selectedType)
+                // The user's corrections to run detection, saved with the workout.
+                var skiEditsJson by remember(rawRun.id) { mutableStateOf(rawRun.skiRunEdits) }
+                val skiEdits = remember(skiEditsJson, run.route.size) {
+                    SkiRunEditor.decode(skiEditsJson)?.takeIf { it.appliesTo(run.route.size) }
+                }
+                val skiTrack by produceState<SkiRunAnalyzer.SkiTrack?>(null, run.route, isDownhill) {
+                    value = if (isDownhill) withContext(Dispatchers.Default) { SkiRunAnalyzer.prepare(run.route) } else null
+                }
+                val rawSkiSummary by produceState<SkiSessionSummary?>(null, skiTrack, skiEdits) {
+                    val track = skiTrack
+                    value = if (track == null) null else withContext(Dispatchers.Default) {
+                        if (skiEdits != null) SkiRunAnalyzer.analyzeWithEdits(run.route, skiEdits) else SkiRunAnalyzer.analyze(track)
+                    }
+                }
+                val osmLookupEnabled = KmpDependencies.appSettings.isOsmPisteLookupEnabled
+                val skiEnrichment by produceState<SkiOsmEnrichment?>(null, rawSkiSummary, osmLookupEnabled) {
+                    value = null
+                    val summary = rawSkiSummary ?: return@produceState
+                    val fetcher = KmpDependencies.pisteFetcher ?: return@produceState
+                    if (summary.isEmpty || !osmLookupEnabled) return@produceState
+                    val box = OverpassSkiQuery.boundingBox(run.route) ?: return@produceState
+                    val ways = fetcher.fetchSkiWays(box.south, box.west, box.north, box.east) ?: return@produceState
+                    value = withContext(Dispatchers.Default) { PisteMatcher.match(run.route, summary, ways) }
+                }
+                val skiSummary = remember(rawSkiSummary, skiEnrichment, skiEdits) {
+                    // Once the user has edited the runs, their list is final: no OSM ride-down removal.
+                    if (skiEdits != null) rawSkiSummary
+                    else rawSkiSummary?.excludingRuns(skiEnrichment?.rideDownRunStarts ?: emptySet())
+                }
+                val showSkiStats = skiSummary != null && (!skiSummary.isEmpty || skiEdits != null)
+                val canEditSkiRuns = runId != -1L && previewRepairResult == null
+                // Downhill maps number the runs instead of marking every km / mile.
+                val runMarkers: List<MapNumberMarker>? = remember(isDownhill, skiSummary, skiEnrichment, run.route) {
+                    if (!isDownhill) null
+                    else skiSummary?.runs?.mapNotNull { r ->
+                        run.route.getOrNull(r.startIndex)?.let { p ->
+                            MapNumberMarker(
+                                latitude = p.latitude,
+                                longitude = p.longitude,
+                                number = r.number,
+                                title = skiEnrichment?.runPistes?.get(r.startIndex)?.name ?: "#${r.number}",
+                            )
+                        }
+                    } ?: emptyList()
+                }
+                var skiRunTarget by remember(rawRun.id) { mutableStateOf<SkiRunTarget?>(null) }
+                var confirmSkiReset by remember(rawRun.id) { mutableStateOf(false) }
+                fun saveSkiEdits(newEdits: SkiRunEdits?) {
+                    val json = newEdits?.let { SkiRunEditor.encode(it) }
+                    skiEditsJson = json
+                    coroutineScope.launch { viewModel.updateSkiRunEdits(runId, json) }
+                }
+                val track = skiTrack
+                val target = skiRunTarget
+                if (target != null && track != null && skiSummary != null) {
+                    SkiRunDetailDialog(
+                        target = target,
+                        route = run.route,
+                        track = track,
+                        summary = skiSummary,
+                        edits = skiEdits ?: SkiRunEditor.fromSummary(skiSummary, run.route.size),
+                        enrichment = skiEnrichment,
+                        isMetric = KmpDependencies.appSettings.isMetric,
+                        isPrivacyMode = isPrivacyMapLocal,
+                        canEdit = canEditSkiRuns,
+                        onTargetChange = { skiRunTarget = it },
+                        onEditsChange = { saveSkiEdits(it) },
+                    )
+                }
+                if (confirmSkiReset) {
+                    AlertDialog(
+                        onDismissRequest = { confirmSkiReset = false },
+                        title = { Text(stringResource(Res.string.ski_edit_reset_confirm_title)) },
+                        text = { Text(stringResource(Res.string.ski_edit_reset_confirm_body)) },
+                        confirmButton = {
+                            TextButton(onClick = { confirmSkiReset = false; saveSkiEdits(null) }) {
+                                Text(stringResource(Res.string.ski_edit_reset_action))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmSkiReset = false }) { Text(stringResource(Res.string.ski_edit_cancel)) }
+                        },
+                    )
+                }
+                var selectedNotePin by remember(run.id, run.notes) { mutableStateOf<VoiceNotePin?>(null) }
                 val effectiveMapPinned = hasGpsRoute && isMapPinned
                 if (!hasGpsRoute && isMapFullScreen) {
                     isMapFullScreen = false
@@ -409,8 +513,26 @@ fun DetailScreen(runId: Long, actions: AppActions, onBack: () -> Unit) {
                                         modifier = Modifier.fillMaxSize(),
                                         isPrivacyMode = isPrivacyMapLocal,
                                         isAutoCenter = false,
-                                        mapRotation = 0f
+                                        mapRotation = 0f,
+                                        bottomOverlayFraction = 0.28f,
+                                        notePins = voiceNotePins,
+                                        onNotePinClick = { selectedNotePin = it },
+                                        numberMarkers = runMarkers,
                                     )
+
+                                    selectedNotePin?.let { pin ->
+                                        VoiceNotePinCalloutCard(
+                                            pin = pin,
+                                            onOpenInMaps = {
+                                                actions.openLocationInMaps(pin.latitude, pin.longitude, pin.text)
+                                            },
+                                            onDismiss = { selectedNotePin = null },
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(start = 8.dp, top = 8.dp, end = 56.dp)
+                                                .zIndex(3f)
+                                        )
+                                    }
                                     
                                     // 右上：拡大ボタン
                                     FilledIconButton(
@@ -888,18 +1010,38 @@ fun DetailScreen(runId: Long, actions: AppActions, onBack: () -> Unit) {
                             Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
                                 val isMetric = KmpDependencies.appSettings.isMetric
                                 Row(modifier = Modifier.padding(16.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                    StatItem(
-                                        stringResource(Res.string.detail_stat_distance), 
-                                        formatDistanceLocalized(run.distanceMeters, isMetric), 
-                                        stringResource(if (isMetric) Res.string.unit_km else Res.string.unit_mi).uppercase()
-                                    )
-                                    StatItem(stringResource(Res.string.detail_stat_time), formatDuration(run.durationSeconds), "")
-                                    StatItem(
-                                        stringResource(Res.string.detail_stat_calories), 
-                                        "${run.calories?.toInt() ?: 0}", 
-                                        stringResource(Res.string.unit_kcal)
-                                    )
+                                    if (showSkiStats) {
+                                        // Downhill: vertical skied instead of distance travelled.
+                                        StatItem(
+                                            stringResource(Res.string.ski_stat_vertical),
+                                            formatVertical(skiSummary.totalVerticalDropMeters, isMetric),
+                                            stringResource(if (isMetric) Res.string.unit_m else Res.string.unit_ft).uppercase()
+                                        )
+                                        StatItem(stringResource(Res.string.ski_stat_runs), "${skiSummary.runCount}", "")
+                                        StatItem(stringResource(Res.string.detail_stat_time), formatDuration(run.durationSeconds), "")
+                                    } else {
+                                        StatItem(
+                                            stringResource(Res.string.detail_stat_distance),
+                                            formatDistanceLocalized(run.distanceMeters, isMetric),
+                                            stringResource(if (isMetric) Res.string.unit_km else Res.string.unit_mi).uppercase()
+                                        )
+                                        StatItem(stringResource(Res.string.detail_stat_time), formatDuration(run.durationSeconds), "")
+                                        StatItem(
+                                            stringResource(Res.string.detail_stat_calories),
+                                            "${run.calories?.toInt() ?: 0}",
+                                            stringResource(Res.string.unit_kcal)
+                                        )
+                                    }
                                 }
+                            }
+
+                            if (showSkiStats) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                SkiSummaryCard(
+                                    summary = skiSummary,
+                                    isMetric = KmpDependencies.appSettings.isMetric,
+                                    calories = run.calories,
+                                )
                             }
 
                             if (run.avgCadence != null || run.avgPower != null) {
@@ -1033,7 +1175,19 @@ fun DetailScreen(runId: Long, actions: AppActions, onBack: () -> Unit) {
                                     isMetric = KmpDependencies.appSettings.isMetric
                                 )
                             }
-                            if (splits.isNotEmpty()) {
+                            if (showSkiStats) {
+                                // Downhill sessions are split by runs, not by km / mile.
+                                Spacer(modifier = Modifier.height(16.dp))
+                                SkiRunsTable(
+                                    summary = skiSummary,
+                                    enrichment = skiEnrichment,
+                                    isMetric = KmpDependencies.appSettings.isMetric,
+                                    isEdited = skiEdits != null,
+                                    onRunClick = { skiRunTarget = SkiRunTarget.Existing(it) },
+                                    onAddRun = if (canEditSkiRuns) ({ skiRunTarget = SkiRunTarget.Add }) else null,
+                                    onResetEdits = if (canEditSkiRuns) ({ confirmSkiReset = true }) else null,
+                                )
+                            } else if (splits.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(16.dp))
                                 SplitsTable(
                                     splits = splits,
@@ -1106,7 +1260,42 @@ fun DetailScreen(runId: Long, actions: AppActions, onBack: () -> Unit) {
                                 color = Color(0xFFFF5722)
                             )
 
-                            SimpleLineChart(
+                            // Which charts mean something for this activity: steps only for
+                            // on-foot activities (the watch still counts arm swings on a bike),
+                            // altitude only outdoors, grade for road and mountain bikes.
+                            val workoutDef = remember(run.type) { WorkoutTypeRegistry.getDefinition(run.type) }
+                            val showSteps = workoutDef.stepCadenceWindowSec > 0 ||
+                                (run.type == ActivityType.OTHER && run.route.any { (it.steps ?: 0) > 0 })
+                            val showAltitude = workoutDef.usesGps && run.route.any { it.altitude != null }
+                            val gradePoints = remember(run.route, run.type, isDistanceBased) {
+                                if (run.type != ActivityType.CYCLING && run.type != ActivityType.MTB) {
+                                    null
+                                } else {
+                                    DetailChartCalculator.gradePercent(run.route)?.let { grade ->
+                                        val boundaries = if (isDistanceBased) {
+                                            DetailChartCalculator.sampleRouteByDistance(run.route, bucketCount = 100)
+                                                .map { it.routeIndex }
+                                        } else {
+                                            DetailChartCalculator.evenBoundaries(run.route.size, 100)
+                                        }
+                                        DetailChartCalculator.averageBetween(grade, boundaries)
+                                    }
+                                }
+                            }
+
+                            if (gradePoints != null) {
+                                SimpleLineChart(
+                                    title = when {
+                                        !isDistanceBased -> stringResource(Res.string.detail_chart_grade_time)
+                                        isMetric -> stringResource(Res.string.detail_chart_grade_dist_metric)
+                                        else -> stringResource(Res.string.detail_chart_grade_dist_imperial)
+                                    },
+                                    data = gradePoints,
+                                    color = Color(0xFF8D6E63)
+                                )
+                            }
+
+                            if (showAltitude) SimpleLineChart(
                                 title = if (isDistanceBased) {
                                     if (isMetric) stringResource(Res.string.detail_chart_altitude_dist_metric)
                                     else stringResource(Res.string.detail_chart_altitude_dist_imperial)
@@ -1117,7 +1306,7 @@ fun DetailScreen(runId: Long, actions: AppActions, onBack: () -> Unit) {
                                 data = displayRoute.map { it.altitude?.toFloat()?.let { a: Float -> if (isMetric) a else a * 3.28084f } ?: 0f }.downsample(100),
                                 color = Color(0xFF4CAF50)
                             )
-                            SimpleLineChart(
+                            if (showSteps) SimpleLineChart(
                                 title = if (isDistanceBased) {
                                     if (isMetric) stringResource(Res.string.detail_chart_steps_dist_metric)
                                     else stringResource(Res.string.detail_chart_steps_dist_imperial)
@@ -1222,6 +1411,114 @@ fun DetailScreen(runId: Long, actions: AppActions, onBack: () -> Unit) {
                                         }
                                     }
                                 }
+
+                                // Intervals.icu BYOK Sync (visible ONLY when explicitly enabled in Phone Settings)
+                                val isIntervalsEnabled by KmpDependencies.appSettings.isIntervalsIcuEnabledFlow.collectAsState()
+                                if (isIntervalsEnabled) {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    var isIntervalsSyncing by remember { mutableStateOf(false) }
+                                    var intervalsFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+                                    val isIntervalsSynced = run.intervalsSyncStatus == "SYNCED" || !run.intervalsActivityId.isNullOrBlank()
+                                    val isIntervalsPending = run.intervalsSyncStatus == "PENDING"
+
+                                    Surface(
+                                        tonalElevation = 2.dp,
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = stringResource(Res.string.detail_intervals_title),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            val statusText = when {
+                                                isIntervalsSynced && !run.intervalsActivityId.isNullOrBlank() ->
+                                                    stringResource(Res.string.detail_intervals_status_synced_id, run.intervalsActivityId!!)
+                                                isIntervalsSynced ->
+                                                    stringResource(Res.string.detail_intervals_status_synced)
+                                                isIntervalsPending ->
+                                                    stringResource(Res.string.detail_intervals_status_pending)
+                                                run.intervalsSyncStatus == "FAILED" ->
+                                                    stringResource(Res.string.detail_intervals_status_failed)
+                                                else ->
+                                                    stringResource(Res.string.detail_intervals_status_not_synced)
+                                            }
+                                            Text(
+                                                text = statusText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = when {
+                                                    isIntervalsSynced -> MaterialTheme.colorScheme.primary
+                                                    run.intervalsSyncStatus == "FAILED" -> MaterialTheme.colorScheme.error
+                                                    else -> MaterialTheme.colorScheme.outline
+                                                }
+                                            )
+                                            run.intervalsLastError?.takeIf { it.isNotBlank() }?.let { errText ->
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = errText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Button(
+                                                onClick = {
+                                                    isIntervalsSyncing = true
+                                                    intervalsFeedback = null
+                                                    actions.syncWithIntervalsIcu(run.id) { ok, msg ->
+                                                        isIntervalsSyncing = false
+                                                        intervalsFeedback = ok to (msg ?: if (ok) "Synced" else "Failed")
+                                                        viewModel.viewModelScope.launch {
+                                                            viewModel.getRunDetails(runId)?.let { runActivity = it }
+                                                        }
+                                                    }
+                                                },
+                                                enabled = !isIntervalsSyncing,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                colors = if (isIntervalsSynced) {
+                                                    ButtonDefaults.buttonColors(
+                                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                                    )
+                                                } else {
+                                                    ButtonDefaults.buttonColors()
+                                                }
+                                            ) {
+                                                if (isIntervalsSyncing) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                } else {
+                                                    Icon(
+                                                        imageVector = if (isIntervalsSynced) Icons.Default.Sync else Icons.Default.CloudUpload,
+                                                        contentDescription = null
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(
+                                                        stringResource(
+                                                            if (isIntervalsSynced) Res.string.detail_intervals_update_btn
+                                                            else Res.string.detail_intervals_upload_btn
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = stringResource(Res.string.detail_intervals_one_way_note),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.outline
+                                            )
+                                            intervalsFeedback?.let { (ok, msg) ->
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = msg,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             Spacer(modifier = Modifier.height(32.dp))
                         }
@@ -1236,8 +1533,26 @@ fun DetailScreen(runId: Long, actions: AppActions, onBack: () -> Unit) {
                                 isAutoCenter = false,
                                 selectedIndex = playbackIndex,
                                 zoomToTrackKey = zoomToTrackKey,
-                                mapRotation = 0f
+                                mapRotation = 0f,
+                                notePins = voiceNotePins,
+                                onNotePinClick = { selectedNotePin = it },
+                                numberMarkers = runMarkers,
                             )
+
+                            selectedNotePin?.let { pin ->
+                                VoiceNotePinCalloutCard(
+                                    pin = pin,
+                                    onOpenInMaps = {
+                                        actions.openLocationInMaps(pin.latitude, pin.longitude, pin.text)
+                                    },
+                                    onDismiss = { selectedNotePin = null },
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(horizontal = 64.dp, vertical = 16.dp)
+                                        .statusBarsPadding()
+                                        .zIndex(3f)
+                                )
+                            }
 
                             // 左上：戻るボタン
                             FilledIconButton(
@@ -1365,4 +1680,84 @@ private fun formatDuration(seconds: Long): String {
     val mm = if (m < 10) "0$m" else "$m"
     val ss = if (s < 10) "0$s" else "$s"
     return if (h > 0) "$h:$mm:$ss" else "$mm:$ss"
+}
+
+@Composable
+private fun VoiceNotePinCalloutCard(
+    pin: VoiceNotePin,
+    onOpenInMaps: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.widthIn(max = 280.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                ) {
+                    Text(
+                        text = "#${pin.index}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = pin.header,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(24.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = pin.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            FilledTonalButton(
+                onClick = onOpenInMaps,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.height(30.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Map,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = stringResource(Res.string.detail_note_open_in_maps),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
 }

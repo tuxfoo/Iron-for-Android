@@ -18,6 +18,8 @@ import hag1987haaa.pebble.iron.domain.ble.BlePowerManager
 import hag1987haaa.pebble.iron.domain.weather.WeatherFetcher
 import hag1987haaa.pebble.iron.util.LocationUtils
 import hag1987haaa.pebble.iron.util.HealthUtils
+import hag1987haaa.pebble.iron.util.SkiRunAnalyzer
+import hag1987haaa.pebble.iron.util.SkiSessionSummary
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
@@ -54,6 +56,8 @@ data class RunStatistics(
     val windSpeedMs: Double? = null,
     val windDirectionDeg: Int? = null,
     val notes: String? = null,
+    /** Live run / lift breakdown for skiing and snowboarding; null for other activities. */
+    val skiSummary: SkiSessionSummary? = null,
 ) {
     val avgCadence: Double? get() = if (cadences.isNotEmpty()) cadences.average() else null
     val maxCadence: Int? get() = cadences.maxOrNull()
@@ -165,6 +169,33 @@ class RunTrackerEngine(
     private val autoPauseEvaluator = AutoPauseEvaluator()
     private var autoPauseSensorMonitorJob: Job? = null
 
+    // スキー / スノーボード: ラン分割のライブ解析（数秒おきにバックグラウンドで実行）
+    private var skiAnalysisJob: Job? = null
+    private var lastSkiAnalysisMs: Long = 0L
+    private var lastAnnouncedSkiRuns: Int = 0
+
+    // 実時計ベースのアクティブ計測時間管理（delay(1000) の累積ドリフトを防止）
+    private var accumulatedActiveMs: Long = 0L
+    private var activeSegmentStartMs: Long? = null
+    private var lastGraphSentBucket: Long = 0L
+
+    private fun currentActiveSeconds(nowMs: Long = Clock.System.now().toEpochMilliseconds()): Long {
+        val runningMs = activeSegmentStartMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L
+        return (accumulatedActiveMs + runningMs) / 1000L
+    }
+
+    private fun startActiveClock(nowMs: Long = Clock.System.now().toEpochMilliseconds()) {
+        activeSegmentStartMs = nowMs
+    }
+
+    private fun freezeActiveClock(nowMs: Long = Clock.System.now().toEpochMilliseconds()): Long {
+        activeSegmentStartMs?.let { segStart ->
+            accumulatedActiveMs += (nowMs - segStart).coerceAtLeast(0L)
+            activeSegmentStartMs = null
+        }
+        return accumulatedActiveMs / 1000L
+    }
+
     init {
         // 心拍センサー連携
         scope.launch {
@@ -272,12 +303,15 @@ class RunTrackerEngine(
             val hrManager = bleHrManager ?: return@launch
 
             // --- 1. CSC センサー接続試行 ---
-            if (settings.isBleCscEnabled && bleCscManager?.isConnected?.value != true) {
-                settings.preferredBleCscAddress?.let {
-                    println("RunTrackerEngine AutoConnect: Attempting preferred CSC $it")
-                    bleCscManager?.connect(it)
-                } ?: settings.bleCscDeviceAddress?.let {
-                    println("RunTrackerEngine AutoConnect: Attempting last CSC $it")
+            // A bike can have a separate speed sensor and cadence sensor, so connect every
+            // registered one (pinned first) rather than only one of them.
+            if (settings.isBleCscEnabled) {
+                hag1987haaa.pebble.iron.domain.ble.CscReadingMerger.autoConnectAddresses(
+                    preferred = settings.preferredBleCscAddress,
+                    lastUsed = settings.bleCscDeviceAddress,
+                    registeredEntries = settings.registeredBleCscDevices,
+                ).forEach {
+                    println("RunTrackerEngine AutoConnect: Attempting CSC $it")
                     bleCscManager?.connect(it)
                 }
             }
@@ -404,6 +438,93 @@ class RunTrackerEngine(
         pebbleMessenger?.sendActivitiesData(WorkoutTypeRegistry.toPebbleProtocolString(orderedDefs))
     }
 
+    /** ID of the run most recently saved to DB, used for appending post-workout voice notes in RESULT. */
+    var lastSavedRunId: Long? = null
+
+    /**
+     * Appends a Pebble-dictated voice memo to the workout's [RunStatistics.notes].
+     * - During ACTIVE / PAUSED / FINISHED: stamps configured fields (e.g. `[03:02 PM / 25m10s / 4.2km] Water stop`).
+     * - During RESULT (after save): inserts a `--- Post ---` divider once and stamps clock time only (`[03:15 PM] Great run`).
+     */
+    fun appendVoiceNote(
+        rawText: String,
+        now: Instant = Clock.System.now(),
+        timeZone: TimeZone = TimeZone.currentSystemDefault(),
+    ): Boolean {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return false
+
+        val stats = _statistics.value
+        val isPostWorkout = stats.status == RunStatus.RESULT
+        val allowed = stats.status == RunStatus.ACTIVE ||
+            stats.status == RunStatus.PAUSED ||
+            stats.status == RunStatus.FINISHED ||
+            isPostWorkout
+        if (!allowed) return false
+
+        val includeClock = appSettings?.voiceMemoIncludeClockTime ?: true
+        val includeElapsed = !isPostWorkout && (appSettings?.voiceMemoIncludeElapsedTime ?: true)
+        val includeDistance = !isPostWorkout && (appSettings?.voiceMemoIncludeDistance ?: true)
+
+        val parts = mutableListOf<String>()
+        if (includeClock) {
+            val local = now.toLocalDateTime(timeZone)
+            val hour24 = local.hour
+            val amPm = if (hour24 < 12) "AM" else "PM"
+            val hour12 = when {
+                hour24 == 0 -> 12
+                hour24 > 12 -> hour24 - 12
+                else -> hour24
+            }
+            val hh = hour12.toString().padStart(2, '0')
+            val mm = local.minute.toString().padStart(2, '0')
+            parts.add("$hh:$mm $amPm")
+        }
+        if (includeElapsed) {
+            val totalSec = stats.totalSeconds.coerceAtLeast(0L)
+            val h = totalSec / 3600L
+            val m = (totalSec % 3600L) / 60L
+            val s = totalSec % 60L
+            val elapsedStr = when {
+                h > 0L -> "${h}h${m.toString().padStart(2, '0')}m${s.toString().padStart(2, '0')}s"
+                m > 0L -> "${m}m${s.toString().padStart(2, '0')}s"
+                else -> "${s}s"
+            }
+            parts.add(elapsedStr)
+        }
+        if (includeDistance) {
+            val isMetric = appSettings?.isMetric ?: true
+            val usesGps = WorkoutTypeRegistry.getDefinition(stats.activityType).usesGps
+            if (usesGps || stats.totalDistanceMeters > 0.0) {
+                val distVal = if (isMetric) stats.totalDistanceMeters / 1000.0 else stats.totalDistanceMeters / 1609.344
+                val tenths = kotlin.math.round(distVal * 10.0).toLong().coerceAtLeast(0L)
+                val distStr = "${tenths / 10}.${tenths % 10}${if (isMetric) "km" else "mi"}"
+                parts.add(distStr)
+            }
+        }
+
+        val entry = if (parts.isNotEmpty()) {
+            "[${parts.joinToString(" / ")}] $trimmed"
+        } else {
+            trimmed
+        }
+        val existing = stats.notes?.trimEnd()
+        val postDivider = "--- Post ---"
+        val updatedNotes = if (isPostWorkout) {
+            when {
+                existing.isNullOrBlank() -> "$postDivider\n$entry"
+                existing.lines().any { it.trim() == postDivider } -> "$existing\n$entry"
+                else -> "$existing\n$postDivider\n$entry"
+            }
+        } else {
+            if (existing.isNullOrBlank()) entry else "$existing\n$entry"
+        }
+
+        _statistics.update { it.copy(notes = updatedNotes) }
+        RunState.updateStats(_statistics.value)
+        return true
+    }
+
     // ---- Low watch battery warning -----------------------------------------------------
     // A flat watch battery stops heart-rate tracking mid-workout, so warn while preparing.
     companion object {
@@ -411,6 +532,8 @@ class RunTrackerEngine(
         const val LOW_WATCH_BATTERY_PERCENT = 20
         /** Ignore reports older than this (e.g. the watch app hasn't been open for a while). */
         const val WATCH_BATTERY_MAX_AGE_MS = 30 * 60 * 1000L
+        /** How often a ski / snowboard track is re-split into runs while recording. */
+        private const val SKI_ANALYSIS_INTERVAL_MS = 3_000L
 
         internal val MANUAL_PAUSE_REMINDER_MESSAGES = listOf(
             "Still paused? :)",
@@ -492,12 +615,16 @@ class RunTrackerEngine(
     }
 
     private fun clearWorkoutData() {
+        lastSavedRunId = null
         timeoutJob?.cancel(); timeoutJob = null
         trackingJob?.cancel(); trackingJob = null
         timerJob?.cancel(); timerJob = null
         autoPauseSensorMonitorJob?.cancel(); autoPauseSensorMonitorJob = null
         weatherFetchJob?.cancel(); weatherFetchJob = null
         hasAttemptedWeatherFetch = false
+        skiAnalysisJob?.cancel(); skiAnalysisJob = null
+        lastSkiAnalysisMs = 0L
+        lastAnnouncedSkiRuns = 0
         locationTracker.stopTracking()
 
         _statistics.update { current ->
@@ -512,6 +639,9 @@ class RunTrackerEngine(
 
         isStartPending = false
         isResumePending = false
+        accumulatedActiveMs = 0L
+        activeSegmentStartMs = null
+        lastGraphSentBucket = 0L
         lastIncomingSteps = -1; totalAccumulatedSteps = 0; lastAppliedPebbleStepTs = -1L; workoutEndTime = null
         lastHrTimestamp = 0L; lastBpmValue = null
         lastBleValueChangeTimestamp = 0L; lastBleBpm = null; lastPebbleHrTimestamp = 0L
@@ -533,6 +663,9 @@ class RunTrackerEngine(
         workoutEndTime = null
 
         val now = Clock.System.now()
+        accumulatedActiveMs = 0L
+        lastGraphSentBucket = 0L
+        startActiveClock(now.toEpochMilliseconds())
         autoPauseEvaluator.onSessionStarted(now.toEpochMilliseconds())
         _statistics.update { it.copy(startTime = now, status = RunStatus.ACTIVE, isAutoPaused = false) }
         RunState.updateStats(_statistics.value)
@@ -573,11 +706,16 @@ class RunTrackerEngine(
         val targetStatus = if (isPaused) RunStatus.PAUSED else RunStatus.ACTIVE
         val usesGps = WorkoutTypeRegistry.getDefinition(activityType).usesGps
 
+        val initialActiveSeconds = activeDurationSeconds.coerceAtLeast(0L)
+        accumulatedActiveMs = initialActiveSeconds * 1000L
+        lastGraphSentBucket = initialActiveSeconds / 10L
+        activeSegmentStartMs = if (isPaused) null else Clock.System.now().toEpochMilliseconds()
+
         _statistics.update {
             RunStatistics(
                 activityType = activityType,
                 startTime = startInstant,
-                totalSeconds = activeDurationSeconds.coerceAtLeast(0L),
+                totalSeconds = initialActiveSeconds,
                 steps = initialSteps.coerceAtLeast(0),
                 status = targetStatus,
             )
@@ -604,10 +742,11 @@ class RunTrackerEngine(
     fun pause() {
         timerJob?.cancel(); timerJob = null
         autoPauseSensorMonitorJob?.cancel(); autoPauseSensorMonitorJob = null
+        val frozenSeconds = freezeActiveClock()
         val anchor = _statistics.value.currentLocation ?: _statistics.value.route.lastOrNull()
         autoPauseEvaluator.onManualPause(anchor)
 
-        _statistics.update { it.copy(status = RunStatus.PAUSED, isAutoPaused = false) }
+        _statistics.update { it.copy(status = RunStatus.PAUSED, isAutoPaused = false, totalSeconds = maxOf(it.totalSeconds, frozenSeconds)) }
         val updated = _statistics.value
         RunState.updateStats(updated)
         RunState.setStatus(RunStatus.PAUSED)
@@ -622,7 +761,9 @@ class RunTrackerEngine(
 
     fun resume() {
         autoPauseSensorMonitorJob?.cancel(); autoPauseSensorMonitorJob = null
-        autoPauseEvaluator.onManualResume(Clock.System.now().toEpochMilliseconds())
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        autoPauseEvaluator.onManualResume(nowMs)
+        startActiveClock(nowMs)
         isResumePending = true
         rawLocationWindow.clear()
         lastAcceptedRawLocation = null
@@ -640,8 +781,9 @@ class RunTrackerEngine(
 
     private fun triggerAutoPause() {
         timerJob?.cancel(); timerJob = null
+        val frozenSeconds = freezeActiveClock()
 
-        _statistics.update { it.copy(status = RunStatus.PAUSED, isAutoPaused = true) }
+        _statistics.update { it.copy(status = RunStatus.PAUSED, isAutoPaused = true, totalSeconds = maxOf(it.totalSeconds, frozenSeconds)) }
         val updated = _statistics.value
         RunState.updateStats(updated)
         RunState.setStatus(RunStatus.PAUSED)
@@ -786,8 +928,11 @@ class RunTrackerEngine(
             )
         }
 
+        accumulatedActiveMs += action.retroactiveSeconds.coerceAtLeast(0L) * 1000L
+        startActiveClock(Clock.System.now().toEpochMilliseconds())
+
         _statistics.update { statsNow ->
-            val nextSeconds = statsNow.totalSeconds + action.retroactiveSeconds
+            val nextSeconds = maxOf(statsNow.totalSeconds + action.retroactiveSeconds, currentActiveSeconds())
             val nextDistance = statsNow.totalDistanceMeters + addedDistance
             val nextElevation = statsNow.totalElevationGain + addedElevation
             val profile = appSettings?.calorieProfile() ?: CalorieProfile(weightKg = 70.0f)
@@ -828,10 +973,11 @@ class RunTrackerEngine(
         autoPauseEvaluator.reset()
 
         val now = Clock.System.now(); val localTime = now.toLocalDateTime(TimeZone.currentSystemDefault())
+        val frozenSeconds = freezeActiveClock(now.toEpochMilliseconds())
         workoutEndTime = now
         val defaultName = "${localTime.year}${localTime.monthNumber.toString().padStart(2, '0')}${localTime.dayOfMonth.toString().padStart(2, '0')}-${localTime.hour.toString().padStart(2, '0')}${localTime.minute.toString().padStart(2, '0')}"
 
-        _statistics.update { it.copy(status = RunStatus.FINISHED, name = defaultName) }
+        _statistics.update { it.copy(status = RunStatus.FINISHED, name = defaultName, totalSeconds = maxOf(it.totalSeconds, frozenSeconds)) }
         RunState.updateStats(_statistics.value)
         RunState.setStatus(RunStatus.FINISHED)
 
@@ -1185,11 +1331,13 @@ class RunTrackerEngine(
                 _statistics.update { stats ->
                     if (stats.status != RunStatus.ACTIVE) return@update stats
 
-                    val nextSeconds = stats.totalSeconds + 1
+                    val nowMs = Clock.System.now().toEpochMilliseconds()
+                    val nextSeconds = maxOf(stats.totalSeconds, currentActiveSeconds(nowMs))
+                    val deltaSec = (nextSeconds - stats.totalSeconds).coerceIn(0L, 10L)
                     val usesGps = WorkoutTypeRegistry.getDefinition(stats.activityType).usesGps
                     val indoorSensorSpeedMps = if (!usesGps) stats.currentSensorSpeedKmh?.let { it / 3.6 } else null
-                    val nextDistanceMeters = if (!usesGps && indoorSensorSpeedMps != null && indoorSensorSpeedMps > 0.0) {
-                        stats.totalDistanceMeters + indoorSensorSpeedMps
+                    val nextDistanceMeters = if (!usesGps && indoorSensorSpeedMps != null && indoorSensorSpeedMps > 0.0 && deltaSec > 0L) {
+                        stats.totalDistanceMeters + indoorSensorSpeedMps * deltaSec
                     } else {
                         stats.totalDistanceMeters
                     }
@@ -1270,7 +1418,9 @@ class RunTrackerEngine(
                     }
                 }
 
-                if (s.totalSeconds % 10 == 0L) {
+                val graphBucket = s.totalSeconds / 10L
+                if (graphBucket > lastGraphSentBucket) {
+                    lastGraphSentBucket = graphBucket
                     pebbleMessenger?.sendGraphData(s)
                 }
 
@@ -1519,8 +1669,46 @@ class RunTrackerEngine(
         if (!hasAttemptedWeatherFetch) {
             addedPoint?.let { maybeFetchWeather(it) }
         }
+        maybeUpdateSkiSummary()
         pebbleMessenger?.sendStatistics(latestStats)
         RunState.updateStats(latestStats)
+    }
+
+    /**
+     * Re-splits a ski / snowboard track into runs and lift rides, at most every
+     * [SKI_ANALYSIS_INTERVAL_MS], off the main thread. When a run has just ended (the next lift
+     * is under way), the watch gets a short summary of it in place of a distance lap.
+     */
+    private fun maybeUpdateSkiSummary() {
+        val stats = _statistics.value
+        if (!SkiRunAnalyzer.isDownhillActivity(stats.activityType)) return
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        if (nowMs - lastSkiAnalysisMs < SKI_ANALYSIS_INTERVAL_MS) return
+        if (skiAnalysisJob?.isActive == true) return
+        lastSkiAnalysisMs = nowMs
+
+        val route = stats.route
+        val sessionStart = stats.startTime
+        skiAnalysisJob = scope.launch {
+            val summary = withContext(Dispatchers.Default) { SkiRunAnalyzer.analyze(route) }
+            // Discard a result that finished after the workout was reset or replaced.
+            if (_statistics.value.startTime != sessionStart || RunState.status.value == RunStatus.IDLE) return@launch
+            _statistics.update { it.copy(skiSummary = summary) }
+            RunState.updateStats(_statistics.value)
+
+            val completed = SkiRunAnalyzer.completedRunCount(summary)
+            if (completed > lastAnnouncedSkiRuns) {
+                lastAnnouncedSkiRuns = completed
+                if (appSettings?.isSkiRunNotificationEnabled == true) {
+                    val run = summary.runs[completed - 1]
+                    val isMetric = appSettings.isMetric
+                    val drop = if (isMetric) run.verticalDropMeters else run.verticalDropMeters * 3.28084
+                    val unit = if (isMetric) "m" else "ft"
+                    // CMD 11 = double pulse + banner on every watch app version.
+                    pebbleMessenger?.sendNotification(11, "RUN ${run.number}  -${drop.toInt()}$unit")
+                }
+            }
+        }
     }
 
     private var weatherFetchJob: Job? = null

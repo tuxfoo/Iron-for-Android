@@ -28,6 +28,12 @@ data class RunActivity(
     val windSpeedMs: Double? = null,
     val windDirectionDeg: Int? = null,
     val notes: String? = null,
+    val intervalsActivityId: String? = null,
+    val intervalsExternalId: String? = null,
+    val intervalsSyncStatus: String? = null,
+    val intervalsLastError: String? = null,
+    /** User corrections to ski / snowboard run detection (JSON, see SkiRunEdits); null = automatic. */
+    val skiRunEdits: String? = null,
     val route: List<LocationPoint> = emptyList()
 ) {
     /**
